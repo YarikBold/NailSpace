@@ -1,4 +1,4 @@
-import { bucket, prefs, push, setting, windowData } from './common.ts'
+import { button, notice, bucket, prefs, push, setting, windowData } from './common.ts'
 import { BOT_TOKEN, MASTER_CHAT_ID, SUPABASE_URL, corsHeaders, json, supabase, tg, validateInitData } from './telegram.ts';
 
 const address = Deno.env.get('NAILSPACE_ADDRESS')?.trim();
@@ -85,21 +85,16 @@ function richTable(rows: string[][]) {
 export async function sendPaymentMessage(chatId: string, booking: any) {
   const config = booking.ns_payment||await setting('payment')||paymentSettings();
   if (!config || booking.status === 'payment_review') {
-    await tg('sendMessage', { chat_id: chatId, text: config
-      ? 'Мастер уже проверяет предоплату. Подтверждение придёт сюда.'
-      : 'Реквизиты временно недоступны. Напиши мастеру.' });
+    await tg('sendMessage', {chat_id:chatId,...notice('Предоплата',
+      [config ? 'Мастер уже проверяет перевод. Подтверждение придёт сюда.' : 'Реквизиты временно недоступны. Напиши мастеру.'],
+      [[button('Мои записи','my_bookings')]])});
     return;
   }
-  const copyValue = /^\+?\d[\d\s()-]+$/.test(config.details) ? config.details.replace(/[^\d+]/g, '') : config.details;
-  const keyboard = [
-    [{ text: 'Скопировать номер', copy_text: { text: copyValue } }],
-    [{ text: '✅ Я перевела', callback_data: `pay_sent_${booking.id}` }],
-    [{ text: 'Отменить и освободить время', callback_data: `cbook_cancel_${booking.id}` }],
-  ];
+  const keyboard = [[button('Открыть предоплату','my_bookings&visit='+booking.id)]];
   const rows = [['Банк', config.bank], ['Телефон', config.details]];
   if (config.recipient) rows.push(['Получатель', config.recipient]);
   const title = `💳 Предоплата · ${money(booking.prepayment_amount)}`;
-  const note = `Окошко удерживается до ${formatMoscow(booking.payment_expires_at)} (МСК). После перевода нажми «Я перевела».`;
+  const note = `Окошко удерживается до ${formatMoscow(booking.payment_expires_at)} (МСК). После перевода открой запись и нажми «Я перевела».`;
   const options = { chat_id: chatId, reply_markup: { inline_keyboard: keyboard }, protect_content: true };
   const rich = await tg('sendRichMessage', {
     ...options, rich_message: { blocks: [
@@ -108,7 +103,7 @@ export async function sendPaymentMessage(chatId: string, booking: any) {
       { type: 'paragraph', text: note },
     ] },
   });
-  if (!rich?.ok) await tg('sendMessage', { ...options, text: [title, rows.map(row => row.join(': ')).join('\n'), note].join('\n\n') });
+  if (!rich?.ok) await tg('sendMessage', { ...options, ...notice(title,[...rows.map(row=>row.join('  ·  ')),note],keyboard) });
 }
 
 type ReminderAppointment = {
@@ -129,7 +124,9 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   const tomorrow = timing === 'tomorrow';
   const title = tomorrow ? '💅 Завтра у тебя запись на маникюр' : '🔔 До визита осталось '+minutes+' мин';
   const note = tomorrow ? 'Подтверди, пожалуйста, что придёшь.' : 'Ждём тебя!';
-  const keyboard: { text: string; callback_data?: string; url?: string }[][] = [];
+  const keyboard: { text: string; callback_data?: string; url?: string; web_app?: {url:string} }[][] = [
+    [button('Открыть запись','my_bookings&visit='+row.id)]
+  ];
   if (tomorrow) keyboard.push([{ text: '✅ Я приду', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
   if (visitLocation) keyboard.push([{
     text: 'Открыть в Яндекс Картах',
@@ -174,11 +171,9 @@ async function notifyPayment(booking: any) {
   try {
     const sent = await tg('sendMessage', {
       chat_id: MASTER_CHAT_ID,
-      text: `💳 Клиентка сообщила о переводе ${money(booking.prepayment_amount)}.\n\nКлиент: ${booking.client_name}\nКонтакт: ${booking.contact || booking.phone}\nУслуга: ${booking.service}\nВремя: ${formatMoscow(slotTime(booking))} (МСК)\n\nПроверь поступление в своём банке.`,
-      reply_markup: { inline_keyboard: [[
-        { text: '✅ Подтвердить оплату', callback_data: `payok_${booking.id}` },
-        { text: '❌ Отклонить и открыть слот', callback_data: `payno_${booking.id}` },
-      ]] },
+      ...notice('Перевод на проверке  ·  '+money(booking.prepayment_amount),
+        [booking.client_name+'  ·  '+booking.service,formatMoscow(slotTime(booking))+' МСК','Проверь поступление в банке.'],
+        [[button('Проверить предоплату','journal&visit='+booking.id)]]),
     });
     delivered = Boolean(sent?.ok);
   } finally {
@@ -231,7 +226,7 @@ export async function approvePayment(id: string) {
   }
   const slot = await supabase.from('slots').select('slot_time').eq('id', data.slot_id).single();
   const time = slot.data ? ` на ${formatMoscow(slot.data.slot_time)} (МСК)` : '';
-  await push(data.chat_id,1,'✓ Предоплата подтверждена',`Ты записана${time}! До встречи 💅`,'my_bookings');
+  await push(data.chat_id,1,'✓ Предоплата подтверждена',`Ты записана${time}! До встречи!`,'my_bookings&visit='+id);
   if (data.phone !== 'Telegram') {
     await supabase.from('bot_pending_photo').upsert({ chat_id: data.chat_id, appointment_id: data.id, kind: 'before' });
     await tg('sendMessage', {
@@ -248,19 +243,15 @@ export async function cancelBooking(id: string, chatId?: string, paymentOnly = f
   const { data, error } = await supabase.rpc('nailspace_cancel', { p_id: id, p_chat_id: chatId ?? null, p_payment_only: paymentOnly });
   if (error) throw error;
   if (!data?.id) return null;
-  if (chatId && data.payment_submitted_at) {
-    await tg('sendMessage', {
-      chat_id: MASTER_CHAT_ID,
-      text: `Клиентка ${data.client_name} отменила запись после сообщения о переводе. Проверь перевод и свяжись с ней: ${data.contact || data.phone}.`,
-    });
-  } else if (chatId && data.prepayment_amount == null) {
-    await tg('sendMessage', { chat_id: MASTER_CHAT_ID, text: `Клиентка ${data.client_name} отменила запись на услугу «${data.service}».` });
+  if (chatId && (data.payment_submitted_at || data.prepayment_amount == null)) {
+    const lines = [data.client_name+'  ·  '+data.service];
+    if (data.payment_submitted_at) lines.push('Проверь перевод и свяжись с клиентом · '+(data.contact || data.phone));
+    await tg('sendMessage', {chat_id:MASTER_CHAT_ID,...notice('Клиент отменил запись',lines,
+      [[button('Журнал записей','journal'),button('График','calendar')]])});
   } else if (!chatId && data.chat_id) {
-    await tg('sendMessage', {
-      chat_id: data.chat_id,
-      text: paymentOnly ? '❌ Мастер не подтвердила предоплату. Окошко снова свободно. Если ты уже перевела деньги, напиши мастеру.'
-        : '❌ Мастер отменила запись. Если ты уже перевела предоплату, напиши мастеру.',
-    });
+    await tg('sendMessage', {chat_id:data.chat_id,...notice(paymentOnly ? 'Предоплата не подтверждена' : 'Мастер отменила запись',
+      [data.service,'Время снова свободно. Если ты уже перевела деньги, напиши мастеру.'],
+      [[button('Выбрать новое время','book'),button('Мои записи','my_bookings')]])});
   }
   return data;
 }
@@ -306,7 +297,7 @@ export async function confirmAttendance(id: string, chatId: string, version: str
     .eq('slot_id', data.slot_id).eq('status', 'confirmed').is('attendance_confirmed_at', null).select('id').maybeSingle();
   if (updateError) throw updateError;
   if (result) await tg('sendMessage', {
-    chat_id: MASTER_CHAT_ID, text: `✅ ${data.client_name} подтвердила визит на ${formatMoscow(slotTime(data))} (МСК).`,
+    chat_id: MASTER_CHAT_ID, ...notice('Клиент подтвердил визит',[data.client_name+'  ·  '+formatMoscow(slotTime(data))+' МСК'],[[button('Открыть запись','journal&visit='+id)]]),
   });
   return true;
 }
@@ -325,7 +316,7 @@ export async function publishReview(id: string, chatId: string, rating: number, 
     p_id: id, p_chat_id: chatId, p_rating: rating, p_text: text ?? null, p_keep_text: text === undefined, p_photo: photo ?? null,
   });
   if (error) throw error;
-  if (data) await tg('sendMessage', { chat_id: MASTER_CHAT_ID, text: `⭐ Новый отзыв в профиле · ${rating}/5` });
+  if (data) await tg('sendMessage', { chat_id: MASTER_CHAT_ID, ...notice('Новый отзыв  ·  '+rating+'/5',['Оценка опубликована в профиле студии.'],[[button('Посмотреть отзыв','reviews')]]) });
   return Boolean(data);
 }
 
@@ -390,8 +381,8 @@ export async function bookingApi(update: any) {
     const slot = await supabase.from('slots').select('slot_time').eq('id', booking.slot_id).single();
     await tg('sendMessage', {
       chat_id: MASTER_CHAT_ID,
-      text: `💅 Новая запись с сайта\n\nКлиент: ${name}\nТелефон: ${phone}\nУслуга: ${service}\n${slot.data ? formatMoscow(slot.data.slot_time) : ''}`,
-      reply_markup: { inline_keyboard: [[{ text: 'Открыть карточку', callback_data: `view_${booking.id}` }]] },
+      ...notice('Новая запись с сайта',[name+'  ·  '+service,slot.data ? formatMoscow(slot.data.slot_time) : phone],
+        [[button('Открыть запись','journal&visit='+booking.id)]]),
     }).catch(() => console.error('Could not send website booking notice', booking.id));
     return json({ id: booking.id });
   }
@@ -456,7 +447,8 @@ export async function bookingApi(update: any) {
     const moved = await supabase.from('appointments').select('client_name, service, slots!inner(slot_time)').eq('id', id).single();
     if (moved.data) await tg('sendMessage', {
       chat_id: MASTER_CHAT_ID,
-      text: `🔄 ${moved.data.client_name} перенесла запись «${moved.data.service}» на ${formatMoscow(slotTime(moved.data))} (МСК).`,
+      ...notice('Визит перенесён',[moved.data.client_name+'  ·  '+moved.data.service,formatMoscow(slotTime(moved.data))+' МСК'],
+        [[button('Открыть запись','journal&visit='+id)]]),
     });
     return json({ success: true });
   }

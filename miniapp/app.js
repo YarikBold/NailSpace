@@ -102,7 +102,7 @@
       was = s.chosen ? serviceIds[s.sel] : null;
     s.role = data.master && !previewMode ? 0 : 1;
     const prefs = data.preferences || {};
-    savedAppearance = { skin: 0, motion: true, haptic: true, radius: 24, ...data.appearance };
+    savedAppearance = { skin: 0, season: 0, motion: true, haptic: true, radius: 24, ...data.appearance };
     Object.assign(s, savedAppearance, data.rules, {
       amount: data.payment?.amount || 0,
       bank: data.payment?.index ?? 1,
@@ -243,6 +243,7 @@
         if (x) Object.assign(x, { done: true, svc, duration: a.ns_minutes || 150 });
         const h = {
           id: a.id,
+          visitDay: d,
           d: daysFrom(a.completed_at || a.slots.slot_time),
           person: i,
           t,
@@ -365,7 +366,7 @@
   async function openStudio() {
     telegram?.ready();
     telegram?.expand();
-    telegram?.setHeaderColor?.('#0c0e14');
+    if (telegram?.isVersionAtLeast?.('6.9')) telegram.setHeaderColor?.('#0c0e14');
     if (!telegram?.initData) {
       body.innerHTML =
         '<section><div class="surface stack">' +
@@ -384,7 +385,18 @@
       s.page = 'feedback';
     }
     if (!s.role && screen === 'checkout') s.page = 'home';
+    if (s.page === 'journal') {
+      if (params.get('tab') === 'done' || s.history.some((y) => y.id === appointment)) journalTab = 2;
+      else if (appointment && s.slots.some((x) => x.appointment === appointment && x.d < 0)) journalTab = 1;
+    }
     draw(false);
+    if (appointment && (s.page === 'journal' || s.page === 'mine')) {
+      const match = s.slots.find((x) => x.appointment === appointment && (!s.role || x.person === owner));
+      const done = s.history.find((y) => y.id === appointment && (!s.role || y.person === owner));
+      if (match) visit(match);
+      else if (done) journalReceipt(done);
+      else note('Запись отменена или недоступна');
+    }
     if (!s.role && screen === 'checkout') {
       const a = raw.visits.find((a) => a.id === appointment);
       const n = s.slots.findIndex((x) => x.appointment === appointment);
@@ -515,6 +527,7 @@
   const pages = [
     [
       'home',
+      'journal',
       'calendar',
       'people',
       'profile',
@@ -618,6 +631,68 @@
       )
       .join('')}</div>`;
   }
+  let journalTab = 0;
+  function journalReceipt(y) {
+    const i = y.person;
+    sheet(
+      'Завершённый визит',
+      `<div class="panel stack person">${ornament()}<div class="row">${avatar(i)}<div><h3>${people[i][0]}</h3><span class="status free">${I('check', 14)}Оплачено</span></div></div>
+      <div class="pair">${fact('calendar-days', 'Дата', dateLabel(y.visitDay))}${fact('clock', 'Время', y.t)}${fact('sparkles', 'Услуга', esc(y.label))}${fact('wallet', 'Итого', money(y.sum))}</div></div>` +
+        (s.role
+          ? act('book', 'Записаться снова', 'primary')
+          : archive(y) + act('person' + i, 'Карточка клиента', 'primary')),
+    );
+  }
+  function journal() {
+    const active = ordered();
+    const groups = [
+      active.filter((x) => x.d >= 0),
+      active.filter((x) => x.d < 0).reverse(),
+      [...s.history].sort((a, b) => b.visitDay - a.visitDay || b.t.localeCompare(a.t)),
+    ];
+    const done = journalTab === 2,
+      rows = groups[journalTab];
+    let lastDay,
+      list = '';
+    for (const x of rows) {
+      const day = done ? x.visitDay : x.d;
+      if (lastDay !== day) {
+        const label =
+          day === 0
+            ? 'Сегодня'
+            : day === 1
+              ? 'Завтра'
+              : dateOf(day).toLocaleDateString('ru-RU', { weekday: 'short' });
+        list += `<h3 class="journal-date">${label} · ${dateLabel(day)}${dateOf(day).getFullYear() !== year ? ' ' + dateOf(day).getFullYear() : ''}</h3>`;
+        lastDay = day;
+      }
+      const state = done ? 'Оплачено' : statusOf(x);
+      list += b(
+        done ? 'receipt' + s.history.indexOf(x) : 'visit' + id(x),
+        `<span class="journal-time">${x.t}${done ? '' : '<small>до ' + clock(end(x)) + '</small>'}</span>
+        <span class="grow">${people[x.person][0]}<small>${done ? esc(x.label) : svcLabel(x)}</small><span class="status ${!done && x.pending ? 'amber' : 'free'}">${state}</span></span>
+        <span class="journal-cost">${s.hidden ? '•••• ₽' : done ? money(x.sum) : costOf(x)}</span>${arrow}`,
+        'line journal-row',
+      );
+    }
+    return (
+      head('Журнал', back('home')) +
+      `<div class="surface stack journal-header">${wave}${ornament()}<span class="eyebrow">ЗАПИСИ · ${dateLabel(0)}</span>
+      <h2>Сегодня · ${visits(0).length} ${per(visits(0).length, 'визит', 'визита', 'визитов')}</h2><div class="row">${b('new', I('plus', 15) + ' Новая запись', 'badge')}${b('calendar', I('calendar-days', 15) + ' График', 'badge')}</div></div>` +
+      segments('journalTab', ['Ближайшие', 'Прошлые', 'В кассе'], journalTab) +
+      (journalTab === 1 && rows.length
+        ? '<small>Визиты прошлых дней, которые ещё не внесены в кассу.</small>'
+        : '') +
+      (list ||
+        empty(
+          [
+            'Записей на сегодня и ближайшие дни пока нет.',
+            'Все прошлые визиты закрыты.',
+            'Завершённых визитов пока нет.',
+          ][journalTab],
+        ))
+    );
+  }
   function home() {
     const list = visits(0),
       x = ordered().find(upcoming),
@@ -633,9 +708,10 @@
           : 'Через ' + untilText(x);
     return `<div class="between">${b('profile', brand() + '<span><h2>' + (nowMinutes() < 360 ? 'Доброй ночи!' : nowMinutes() < 720 ? 'Доброе утро!' : nowMinutes() < 1080 ? 'Добрый день!' : 'Добрый вечер!') + '</h2><small>' + esc(s.name) + ' · ' + datesFull[0] + '</small></span>', 'row')}${iconBtn('alerts', 'bell-dot', 'Уведомления')}</div>
  <div class="tilegrid">
- ${b(x ? 'visit' + id(x) : 'calendar', `${wave}<span class="eyebrow">${nextLabel}</span><div class="stack" style="gap:5px">${x ? `<span class="time">${x.t}</span><h3>${people[x.person][0]}</h3><small>${service(x.svc)}</small>` : '<h2>Записей пока нет</h2>'}</div><span class="badge">${x ? 'Открыть запись' : 'Открыть график'} ${I('arrow-up-right', 15)}</span>`, 'surface hero')}
+ ${b(x ? 'visit' + id(x) : 'calendar', `${wave}${ornament()}<span class="eyebrow">${nextLabel}</span><div class="stack" style="gap:5px">${x ? `<span class="time">${x.t}</span><h3>${people[x.person][0]}</h3><small>${service(x.svc)}</small>` : '<h2>Записей пока нет</h2>'}</div><span class="badge">${x ? 'Открыть запись' : 'Открыть график'} ${I('arrow-up-right', 15)}</span>`, 'surface hero')}
  <div>${b('date0', `<small>Сегодня</small><span class="row"><strong class="metric">${list.length}</strong>${per(list.length, 'запись', 'записи', 'записей')}</span><small class="amber">${list.filter((y) => y.pending).length ? 'Ждут ответа' : 'Все учтены'}</small>`, 'panel')}
  ${b('new', I('plus', 23) + '<h3>Новая<br>запись</h3>', 'panel bright')}</div></div>
+ ${row('journal', 'Журнал записей', 'Предстоящие и прошедшие визиты', I('book-open'))}
  ${todayPanel()}
  <div class="stack panel"><div class="between"><div><h2>Свободные окошки</h2><small>На ближайшие 7 дней</small></div><span class="metric">${n}</span></div>
  ${calendar(true)}
@@ -851,7 +927,7 @@
   function businessCard() {
     return `<div class="pass cursor-interaction" aria-label="Визитка NailSpace">
  <div class="pass-tilt"><div class="pass-inner">
- <div class="pass-face pass-front" aria-hidden="false">${etching}
+ <div class="pass-face pass-front" aria-hidden="false">${etching}${ornament()}
  <div class="between"><span class="eyebrow">NAILSPACE</span>${I('sparkles', 18)}</div>
  <div class="namebox">${brand()}<div class="grow"><h1>${esc(s.name)}</h1><small>${esc(s.nick)} · ${esc(s.city)}</small></div></div>
  <div class="between">${b('reviews', rating(), 'badge')}${b('flip', I('qr-code', 17) + ' QR-код', 'pass-toggle', 'aria-label="Показать QR-код для записи"')}</div>
@@ -1247,8 +1323,10 @@
     }</svg>`;
   }
 
+  const checkedDot =
+    '<span class="checked-dot" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.1 4.8 8.6 9.8 3.4" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
   const bankRow = (a, i, options) =>
-    `<div class="banklist">${options.map((j) => b(a + j, bankIcon(j) + bankNames[j], '', `aria-pressed="${i === j}"`)).join('')}</div>`;
+    `<div class="banklist">${options.map((j) => b(a + j, bankIcon(j) + bankNames[j] + (i === j ? checkedDot : ''), '', `aria-pressed="${i === j}"`)).join('')}</div>`;
   const steps = (n) =>
     `<div class="steps">${['Услуга', 'Время', 'Пожелания', 'Предоплата'].map((l, i) => `<span class="${i <= n ? 'on' : ''}" ${i === n ? 'aria-current="step"' : ''}>${l}</span>`).join('')}</div>`;
   const stage = (title, prev, n) => `<div class="flowhead">${back(prev)}<h1>${title}</h1></div>${steps(n)}`;
@@ -1259,7 +1337,11 @@
     editBank = 0,
     depositBack = 'home';
   const requestList = () => ordered().filter((x) => x.deposit?.status === 'review');
-  const reserved = () => ordered().find((x) => x.person === owner && x.deposit?.status === 'hold');
+  let transferId = null;
+  const reserved = () => {
+    const held = ordered().filter((x) => x.person === owner && x.deposit?.status === 'hold');
+    return s.page === 'transfer' && transferId ? held.find((x) => x.appointment === transferId) : held[0];
+  };
   const paidValue = (x) => (x.deposit?.status === 'accepted' ? x.deposit.amount : 0);
   const statusOf = (x) =>
     ({ hold: 'Ожидает перевода', review: 'Предоплата на проверке', accepted: 'Запись подтверждена' })[
@@ -1284,7 +1366,7 @@
   function clientBook() {
     const mine = reserved() || ordered().find((x) => x.person === owner && upcoming(x));
     return `<div class="stack booking-steps">
- <div class="surface profile booking-brand stack">${wave}<div class="row">${brand()}<div class="grow"><h1>${esc(s.name)}</h1><small>${esc(s.nick)} · ${esc(s.city)}</small></div></div>
+ <div class="surface profile booking-brand stack">${wave}${ornament()}<div class="row">${brand()}<div class="grow"><h1>${esc(s.name)}</h1><small>${esc(s.nick)} · ${esc(s.city)}</small></div></div>
  ${s.about ? `<p>${esc(s.about)}</p>` : ''}<div class="between">${b('reviews', rating() + ' ' + arrow, 'badge')}${b('contacts', I('send', 15) + ' Написать', 'action write-master')}</div></div>
  ${s.gallery.length ? `<div class="between"><h3>Работы <small class="work-count">${s.gallery.length}</small></h3>${compact('collection', 'Все и избранное ' + arrow, 'bare')}</div><div class="works">${s.gallery.map((i) => workTile(i)).join('')}</div>` : ''}
  ${mine ? row('visit' + id(mine), dateLabel(mine.d) + ' · ' + mine.t, statusOf(mine), I('calendar-check')) : ''}
@@ -1447,7 +1529,7 @@
       previous = own.filter((x) => !upcoming(x)).reverse();
     return (
       head('Мои записи', iconBtn('alerts', 'bell', 'Уведомления')) +
-      `<div class="surface stack">${wave}<div class="row">${avatar(owner)}<div><h2>${people[owner][0]}</h2><p>${phone(owner)}</p></div></div><div>${history(owner).length} ${per(history(owner).length, 'завершённый визит', 'завершённых визита', 'завершённых визитов')} · ${list.length} впереди</div></div>` +
+      `<div class="surface stack">${wave}${ornament()}<div class="row">${avatar(owner)}<div><h2>${people[owner][0]}</h2><p>${phone(owner)}</p></div></div><div>${history(owner).length} ${per(history(owner).length, 'завершённый визит', 'завершённых визита', 'завершённых визитов')} · ${list.length} впереди</div></div>` +
       (s.rejection
         ? `<div class="panel stack"><p>Мастер отклонил перевод за ${esc(s.rejection)}. Окно освобождено.</p>${compact('dismiss', 'Понятно')}</div>`
         : '') +
@@ -1534,13 +1616,14 @@
       files = attachments.get(x) || {},
       d = x.deposit;
     if (s.role && d?.status === 'hold') {
+      transferId = x.appointment;
       go('transfer');
       return;
     }
     const checking = d && d.status !== 'accepted';
     sheet(
       s.role ? 'Моя запись' : 'Карточка клиента',
-      `<div class="panel stack person"><div class="between"><div class="row">${avatar(i)}<div><h3>${p[0]}</h3><span class="status ${x.pending ? 'amber' : 'free'}">${I(x.pending ? 'clock' : 'check', 14)}${statusOf(x)}</span></div></div>${s.role ? '' : iconBtn('person' + i, 'contact', 'История клиента')}</div>
+      `<div class="panel stack person">${ornament()}<div class="between"><div class="row">${avatar(i)}<div><h3>${p[0]}</h3><span class="status ${x.pending ? 'amber' : 'free'}">${I(x.pending ? 'clock' : 'check', 14)}${statusOf(x)}</span></div></div>${s.role ? '' : iconBtn('person' + i, 'contact', 'История клиента')}</div>
  <div class="pair">${fact('calendar-days', 'Дата', dateLabel(x.d))}${fact('clock', 'Время', x.t + '–' + clock(end(x)))}${fact('sparkles', 'Услуга', svcLabel(x))}${fact('wallet', 'Стоимость', costOf(x))}${fact('phone', 'Телефон', phone(i))}${fact('at-sign', 'Контакт', p[2])}</div>
  ${x.comment ? `<p class="quote">${esc(x.comment)}</p>` : ''}${clientPhotos(wishes.get(x) || [])}${legacyPhotos(x)}</div>
  ${d ? (s.role ? `<p class="${checking ? 'amber' : 'free'}">${bankNames[d.bank]} · ${money(d.amount)} · ${checking ? 'на проверке' : 'оплачено'}</p>` : reviewBlock(x)) : ''}
@@ -1892,10 +1975,28 @@
     return `<div class="panel daily"><div class="between"><div><small>Выручка сегодня</small><div class="row"><h2>${val}</h2>${iconBtn('privacy', s.hidden ? 'eye-off' : 'eye', 'Скрыть или показать сумму')}</div></div>${b('deposits', I('credit-card', 18) + ' На проверке · ' + requestList().length, 'action tiny quiet')}</div><div class="between"><small>Занято за 7 дней</small><strong>${cnt} из ${all} окон</strong></div><div class="load"><i style="width:${(100 * cnt) / (all || 1)}%"></i></div></div>
  <div class="pair">${act('heattoday', I('zap', 17) + ' Горячие окна', 'fire')}${act('loyalty', I('gift', 17) + ' Лояльность')}</div>`;
   }
+  const seasons = ['Без декора', 'Новый год', 'Хэллоуин', '1 сентября'];
+  function ornament(kind = s.season) {
+    if (!kind) return '';
+    const star = '<path d="M0 -5Q.6 -.6 4 0Q.6 .6 0 5Q-.6 .6 -4 0Q-.6 -.6 0 -5" fill="#fff3cd"/>';
+    const bat =
+      '<path fill="#331b40" stroke="#f8c9ff" stroke-width="1.1" stroke-opacity=".69" d="M-20 -6Q-10 -7 -3 -1L-2 -5L0 -3 2 -5 3 -1Q10 -7 20 -6Q14 -4 14 2Q5 0 0 8Q-5 0 -14 2Q-14 -4 -20 -6"/>';
+    const leaf =
+      '<path d="M0 16L-13 18 -10 12 -23 2 -17 0 -19 -9 -9 -5 -11 -19 -5 -16 0 -26 5 -16 11 -19 9 -5 19 -9 17 0 23 2 10 12 13 18Z"/><path d="M0 24V-13M0 9L12 1M0 9L-12 1" stroke="#fff1cd" opacity=".8" fill="none" stroke-width="1.5"/>';
+    const motif = [
+      '',
+      `<g stroke="#fff1ce" fill="none"><path d="M47 0V22M87 0V42"/><rect x="43" y="21" width="8" height="6" rx="2"/><circle cx="47" cy="44" r="18" fill="#fff" fill-opacity=".09"/>
+      <g transform="translate(47 44)">${[0, 60, 120, 180, 240, 300].map((a) => `<path transform="rotate(${a})" d="M0 0V-13M-4 -10L0 -6 4 -10"/>`).join('')}</g>
+      <path d="M87 37Q87 44 97 51Q87 57 87 65Q87 57 77 51Q87 44 87 37" fill="#ffdfa1"/></g>`,
+      `<path fill="#ffcc84" d="M80 9A24 24 0 1 0 93 47A25 25 0 0 1 80 9"/><g transform="translate(41 48) rotate(-17)">${bat}</g><g transform="translate(82 30) rotate(14) scale(.63)">${bat}</g><g transform="translate(36 17) scale(.43)">${bat}</g>`,
+      `<g transform="translate(54 32) rotate(29)" fill="#ffb951">${leaf}</g><g transform="translate(88 56) rotate(-24) scale(.62)" fill="#f57b57">${leaf}</g><g transform="translate(96 13) rotate(52) scale(.36)" fill="#ffe5ae">${leaf}</g>`,
+    ];
+    return `<svg class="ornament" viewBox="0 0 120 80" aria-hidden="true">${motif[kind]}<g class="glints"><g transform="translate(17 33)">${star}</g><g transform="translate(105 29) scale(.7)">${star}</g><g transform="translate(65 66) scale(.65)">${star}</g></g></svg>`;
+  }
   function settings() {
     return (
       head('Внешний вид', back('profile')) +
-      `<div class="surface stack">${wave}<span class="eyebrow">NAILSPACE</span><h2>${esc(s.name)}</h2><span>${skins[s.skin][0]}</span></div>` +
+      `<div class="surface stack">${wave}${ornament()}<span class="eyebrow">NAILSPACE</span><h2>${esc(s.name)}</h2><span>${skins[s.skin][0]}</span></div>` +
       sub('Тема студии') +
       '<div class="pair">' +
       skins
@@ -1905,6 +2006,23 @@
             `<i style="background:${color}"></i>${name}${s.skin === i ? I('check', 15) : ''}`,
             'skin',
             'aria-pressed="' + (s.skin === i) + '"',
+          ),
+        )
+        .join('') +
+      '</div>' +
+      sub('Праздничные детали') +
+      '<div class="pair">' +
+      seasons
+        .map((title, i) =>
+          b(
+            'season' + i,
+            (ornament(i) || I('minus', 18)) +
+              '<span>' +
+              title +
+              '</span>' +
+              (i === s.season ? checkedDot : ''),
+            'season',
+            'aria-pressed="' + (s.season === i) + '"',
           ),
         )
         .join('') +
@@ -2259,7 +2377,7 @@
     const n = stamps(i),
       offers = s.offers.filter((o) => o.owner === i),
       ready = offers.filter((o) => o.status === 'ready');
-    return `<div class="member stack">${etching}<div class="between"><span class="eyebrow">NAILSPACE · CLUB</span>${I('sparkles', 19)}</div><div><h2>${people[i][0]}</h2><small>${cardNumber(i)}${ready.length ? 'Доступно скидок · ' + ready.length : 'Персональная карта'}</small></div><div class="stamps">${Array.from({ length: s.goal }, (_, j) => `<span style="animation-delay:${j * 50}ms" class="${j < n ? 'lit' : ''}">${j < n ? I('check', 16) : j === s.goal - 1 ? I('gift', 16) : j + 1}</span>`).join('')}</div><div class="between"><strong>${n} из ${s.goal} ${per(s.goal, 'визит', 'визита', 'визитов')}</strong><strong>Скидка ${stampRateFor(i)}%</strong></div></div>`;
+    return `<div class="member stack">${etching}${ornament()}<div class="between"><span class="eyebrow">NAILSPACE · CLUB</span>${I('sparkles', 19)}</div><div><h2>${people[i][0]}</h2><small>${cardNumber(i)}${ready.length ? 'Доступно скидок · ' + ready.length : 'Персональная карта'}</small></div><div class="stamps">${Array.from({ length: s.goal }, (_, j) => `<span style="animation-delay:${j * 50}ms" class="${j < n ? 'lit' : ''}">${j < n ? I('check', 16) : j === s.goal - 1 ? I('gift', 16) : j + 1}</span>`).join('')}</div><div class="between"><strong>${n} из ${s.goal} ${per(s.goal, 'визит', 'визита', 'визитов')}</strong><strong>Скидка ${stampRateFor(i)}%</strong></div></div>`;
   }
   function rewards() {
     return (
@@ -2878,7 +2996,13 @@
         }
         return;
       case 'saveappearance':
-        await api('appearance', { skin: s.skin, radius: s.radius, motion: s.motion, haptic: s.haptic });
+        await api('appearance', {
+          skin: s.skin,
+          season: s.season,
+          radius: s.radius,
+          motion: s.motion,
+          haptic: s.haptic,
+        });
         await refresh();
         draw(false, true);
         note('Оформление сохранено');
@@ -3413,6 +3537,7 @@
     go('channel');
   }
   const views = {
+    journal,
     broadcast,
     settings,
     loyalty,
@@ -3491,6 +3616,7 @@
     const tabs = menus[s.role],
       page =
         {
+          journal: 'home',
           settings: 'profile',
           loyalty: 'home',
           rewards: 'mine',
@@ -3534,6 +3660,7 @@
     }
   }
   function go(page) {
+    if (page !== 'transfer') transferId = null;
     s.page = page;
     draw();
   }
@@ -3579,6 +3706,17 @@
     switch (key) {
       case 'privacy':
         s.hidden = !s.hidden;
+        draw(false, true);
+        break;
+      case 'journalTab':
+        journalTab = num;
+        draw(false);
+        break;
+      case 'receipt':
+        journalReceipt(s.history[num]);
+        break;
+      case 'season':
+        s.season = num;
         draw(false, true);
         break;
       case 'skin':
@@ -4614,7 +4752,15 @@
     app.style.setProperty('--r', (s.radius || preset.radius) + 'px');
     app.classList.toggle('still', !s.motion);
     app.style.setProperty('--panel', skins[s.skin][2]);
-    app.style.setProperty('--floor', skins[s.skin][3]);
+    const floor = skins[s.skin][3];
+    app.style.setProperty('--floor', floor);
+    document.documentElement.style.setProperty('--studio-floor', floor);
+    document.documentElement.style.setProperty('--studio-accent', skins[s.skin][1]);
+    if (document.querySelector('meta[name="theme-color"]').content !== floor) {
+      document.querySelector('meta[name="theme-color"]').content = floor;
+      if (telegram?.isVersionAtLeast?.('6.9')) telegram.setHeaderColor?.(floor);
+      if (telegram?.isVersionAtLeast?.('6.1')) telegram.setBackgroundColor?.(floor);
+    }
   }
   task(boot);
   setInterval(() => {

@@ -99,6 +99,14 @@
   --line: #ffffff10;
   --blue: #306beb;
   --r: 24px;
+  --well: color-mix(in srgb, var(--floor) 60%, var(--panel));
+  --raised: color-mix(in srgb, var(--panel) 95%, white);
+  --control: color-mix(in srgb, var(--panel) 92%, white);
+  --on: color-mix(in srgb, var(--panel) 65%, var(--blue));
+  --wash: color-mix(in srgb, var(--panel) 86%, var(--blue));
+  --flare: color-mix(in srgb, var(--panel) 45%, var(--blue));
+  --pale: color-mix(in srgb, var(--blue) 23%, white);
+  --glow: color-mix(in srgb, var(--blue) 30%, transparent);
   --ice: color-mix(in srgb, var(--blue) 52%, white);
   font:
     600 14px/1.35 'Nunito Sans',
@@ -149,7 +157,7 @@
 #ns-app :is(input, select) {
   min-width: 0;
   width: 100%;
-  background: #272b37;
+  background: var(--control);
   border-radius: 14px;
   padding: 11px 12px;
   min-height: 46px;
@@ -237,7 +245,7 @@
   flex-shrink: 0;
   justify-content: center;
   border-radius: 50%;
-  background: #20242f;
+  background: var(--raised);
   color: #e0e6f4;
 }
 #ns-app .monogram {
@@ -261,9 +269,9 @@
 #ns-app .surface {
   background: linear-gradient(
     130deg,
-    color-mix(in srgb, var(--blue), #00154f 13%),
+    color-mix(in srgb, var(--blue), var(--floor) 13%),
     var(--blue) 52%,
-    color-mix(in srgb, var(--blue), #b0a1ff 36%)
+    color-mix(in srgb, var(--blue), white 19%)
   );
   position: relative;
   overflow: hidden;
@@ -322,7 +330,7 @@
   padding: 10px 12px;
   border-radius: 24px;
   text-align: center;
-  background: #282c37;
+  background: var(--control);
   font-size: 14px;
   font-weight: 850;
   gap: 6px;
@@ -367,7 +375,7 @@
 #ns-app .days button {
   border-radius: 15px;
   min-height: 51px;
-  background: #252935;
+  background: var(--raised);
   display: grid;
   justify-items: center;
   align-content: center;
@@ -441,7 +449,8 @@
 }
 #ns-app .profile {
   background:
-    radial-gradient(ellipse at top left, #443c60, transparent 72%), linear-gradient(135deg, #252635, #161923);
+    radial-gradient(ellipse at top left, var(--flare), transparent 72%),
+    linear-gradient(135deg, var(--raised), var(--panel));
   gap: 24px;
   padding: 20px;
 }
@@ -452,13 +461,13 @@
   letter-spacing: -5px;
 }
 #ns-app .profile small {
-  color: #dfdae8;
+  color: var(--pale);
 }
 #ns-app nav {
   position: relative;
   display: grid;
   grid-template-columns: repeat(var(--n), 1fr);
-  background: #21242eef;
+  background: color-mix(in srgb, var(--raised) 94%, transparent);
   box-shadow:
     0 5px 25px #0006,
     inset 0 1px 0 #ffffff25;
@@ -495,14 +504,14 @@
 #ns-app #ns-layer:not(:empty) {
   position: absolute;
   inset: 0;
-  background: #04060dbd;
+  background: color-mix(in srgb, var(--floor) 76%, transparent);
   display: flex;
   align-items: flex-end;
   z-index: 3;
   backdrop-filter: blur(3px);
 }
 #ns-app .sheet {
-  background: #191c25;
+  background: var(--panel);
   border-radius: 28px 28px 0 0;
   padding: 16px 18px 24px;
   max-height: 92%;
@@ -512,10 +521,10 @@
   box-shadow: 0 -1px 0 #ffffff22;
 }
 #ns-app .sheet .line {
-  background: #262a35;
+  background: var(--raised);
 }
 #ns-app .sheet .round {
-  background: #303644;
+  background: var(--control);
 }
 #ns-tip:not(:empty) {
   pointer-events: none;
@@ -664,7 +673,7 @@
   color: var(--soft);
 }
 #ns-app .segments button[aria-pressed='true'] {
-  background: #373d4f;
+  background: var(--control);
   color: white;
 }
 #ns-app [role='alert'] {
@@ -745,7 +754,7 @@
 #ns-app textarea {
   display: block;
   color: white;
-  background: #272b37;
+  background: var(--control);
   font: 600 15px/1.45 inherit;
   border: 0;
   border-radius: 14px;
@@ -773,8 +782,8 @@
   gap: 7px;
 }
 #ns-app .quiet {
-  background: #1b2233;
-  color: #b8d2ff;
+  background: var(--panel);
+  color: var(--ice);
 }
 #ns-app .flat {
   padding: 10px 12px;
@@ -792,7 +801,7 @@
   align-items: center;
   gap: 5px;
   font-size: 11px;
-  color: #aabfef;
+  color: var(--ice);
   font-weight: 800;
 }
 #ns-app .status {
@@ -809,7 +818,7 @@
   background: #ffc56114;
 }
 #ns-app .person {
-  background: radial-gradient(ellipse at 10% 0%, #283e70, transparent 70%), #171d2d;
+  background: radial-gradient(ellipse at 10% 0%, var(--flare), transparent 70%), var(--panel);
   gap: 14px;
 }
 #ns-app .person .round {
@@ -855,7 +864,7 @@
   background: #ffffffac;
 }
 #ns-app .cashrow {
-  background: #171a23;
+  background: var(--panel);
   display: flex;
   gap: 11px;
   align-items: center;
@@ -942,7 +951,7 @@
 #ns-app .choice {
   padding: 11px 13px;
   border-radius: 16px;
-  background: #1a1e29;
+  background: var(--panel);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -985,8 +994,8 @@
   opacity: 0.34;
 }
 #ns-app .monthgrid button.available {
-  color: #b4ceff;
-  background: #21304a;
+  color: var(--ice);
+  background: var(--wash);
 }
 #ns-app .monthgrid button.active {
   background: #f4f6fd;
@@ -1041,7 +1050,7 @@
 #ns-app .gridtimes button {
   font-size: 14px;
   border-radius: 13px;
-  background: #1d212c;
+  background: var(--panel);
   color: #b8bfd1;
   min-height: 44px;
   text-align: center;
@@ -1055,7 +1064,7 @@
   background: #382d20;
 }
 #ns-app .gridtimes .blocked {
-  background: #12151d;
+  background: var(--well);
   color: #666c7a;
   text-decoration: line-through;
 }
@@ -1272,7 +1281,7 @@
   border-radius: 16px;
   min-height: 44px;
   font-size: 13px;
-  background: #272b38;
+  background: var(--control);
   text-align: center;
 }
 #ns-app .gridoptions button[aria-pressed='true'] {
@@ -1283,7 +1292,7 @@
 }
 #ns-app .customPhoto {
   color: white;
-  background: #39303c;
+  background: var(--control);
 }
 #ns-app .shade input {
   padding: 0;
@@ -1518,8 +1527,8 @@
   padding: 14px 17px;
   gap: 9px;
   background:
-    radial-gradient(ellipse at 10% 0%, #373456, transparent 71%),
-    linear-gradient(125deg, #222637, #151c2d 80%);
+    radial-gradient(ellipse at 10% 0%, var(--on), transparent 71%),
+    linear-gradient(125deg, var(--raised), var(--panel) 80%);
   box-shadow: inset 0 0 0 1px #ffffff12;
 }
 #ns-app .booking-brand .monogram,
@@ -1568,7 +1577,7 @@
   justify-content: space-between;
   gap: 7px;
   border-radius: 19px;
-  background: #191d27;
+  background: var(--panel);
   box-shadow: inset 0 0 0 1px #ffffff09;
   padding: 13px 15px;
 }
@@ -1588,8 +1597,8 @@
   min-height: 38px;
   border-radius: 24px;
   padding: 7px 15px;
-  background: #2c3956;
-  color: #c0d8ff;
+  background: var(--on);
+  color: var(--ice);
   font-size: 13px;
 }
 #ns-app .price-line:first-child .pick {
@@ -1612,12 +1621,12 @@
   content: '';
   display: block;
   height: 4px;
-  background: #282c37;
+  background: var(--control);
   border-radius: 4px;
   margin-bottom: 6px;
 }
 #ns-app .steps span.on {
-  color: #c3d6ff;
+  color: var(--ice);
 }
 #ns-app .steps .on:before {
   background: var(--blue);
@@ -1633,16 +1642,16 @@
 #ns-app .summary {
   padding: 15px 17px;
   gap: 8px;
-  background: linear-gradient(120deg, #243d70, #1a253e 82%);
+  background: linear-gradient(120deg, var(--flare), var(--wash) 82%);
 }
 #ns-app .summary small {
-  color: #cad9fb;
+  color: var(--pale);
   font-size: 13px;
 }
 #ns-app .list-starts button {
   min-height: 49px;
   border-radius: 16px;
-  background: #242a39;
+  background: var(--raised);
   color: #e3eafe;
 }
 #ns-app .list-starts button[aria-pressed='true'] {
@@ -1655,11 +1664,11 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: #202b42;
-  color: #b5cfff;
+  background: var(--wash);
+  color: var(--ice);
   min-height: 70px;
   border-radius: 17px;
-  border: 1px dashed #516991;
+  border: 1px dashed var(--ice);
   font-size: 14px;
   overflow: hidden;
 }
@@ -1671,7 +1680,7 @@
   opacity: 0;
 }
 #ns-app .addphoto:focus-within {
-  outline: 2px solid #a6cfff;
+  outline: 2px solid var(--ice);
 }
 #ns-app .client-pics {
   display: flex;
@@ -1701,28 +1710,31 @@
   flex-direction: column;
   gap: 7px;
   min-height: 83px;
-  background: #242833;
+  background: var(--raised);
   color: #ebeff9;
   border-radius: 18px;
   font-size: 13px;
   letter-spacing: -0.25px;
 }
 #ns-app .banklist button[aria-pressed='true'] {
-  background: #1b3058;
-  box-shadow: inset 0 0 0 2px #568eff;
+  background: var(--on);
+  box-shadow: inset 0 0 0 2px var(--blue);
 }
-#ns-app .banklist button[aria-pressed='true']:after {
-  content: '✓';
+#ns-app .checked-dot {
   position: absolute;
-  top: 6px;
+  top: 7px;
   right: 7px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
   color: white;
   background: var(--blue);
-  width: 16px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 50%;
-  font-size: 11px;
+  pointer-events: none;
+}
+#ns-app .checked-dot svg {
+  display: block;
 }
 #ns-app .bankicon {
   display: block;
@@ -1734,7 +1746,7 @@
 #ns-app .recipient {
   display: grid;
   gap: 10px;
-  background: #171c28;
+  background: var(--panel);
   padding: 15px;
   border-radius: 21px;
 }
@@ -1754,7 +1766,7 @@
   font-size: 15px;
 }
 #ns-app .demo {
-  background: #24212a;
+  background: var(--raised);
   border-radius: 15px;
   display: flex;
   align-items: center;
@@ -1783,7 +1795,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: #272b37;
+  background: var(--control);
   border-radius: 14px;
   padding: 12px;
   color: #e5eafa;
@@ -1794,16 +1806,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #232938;
+  background: var(--raised);
   padding: 14px;
   border-radius: 16px;
   font-size: 18px;
 }
 #ns-app .fontlist button[aria-pressed='true'] {
-  background: #213d76;
+  background: var(--on);
 }
 #ns-app .pay-review {
-  background: linear-gradient(130deg, #28324c, #191e2a);
+  background: linear-gradient(130deg, var(--wash), var(--panel));
   border-radius: 20px;
   padding: 14px;
   gap: 10px;
@@ -1816,7 +1828,7 @@
   font-size: 15px;
 }
 #ns-app .accenttext {
-  color: #a7c7ff;
+  color: var(--ice);
 }
 #ns-app .settingsfield {
   gap: 7px;
@@ -1830,7 +1842,7 @@
   gap: 5px;
   align-items: center;
   flex-wrap: wrap;
-  color: #dae6ff;
+  color: var(--pale);
 }
 #ns-app .clipline {
   display: flex;
@@ -2099,7 +2111,7 @@
   max-width: 330px;
   margin: 5px auto 15px;
   width: calc(100% - 34px);
-  background: #1d212b;
+  background: var(--panel);
   box-shadow:
     0 6px 25px #0007,
     inset 0 1px 0 #ffffff22;
@@ -2115,9 +2127,9 @@
   inset: 5px auto 5px 5px;
   width: calc((100% - 10px) / var(--n));
   border-radius: 40px;
-  background: linear-gradient(130deg, color-mix(in srgb, var(--blue) 78%, #75caff), var(--blue));
+  background: linear-gradient(130deg, color-mix(in srgb, var(--blue) 88%, white), var(--blue));
   box-shadow:
-    0 3px 17px #317aff58,
+    0 3px 17px var(--glow),
     inset 0 1px 0 #ffffff38;
   z-index: -1;
   translate: calc(var(--i) * 100%) 0;
@@ -2201,7 +2213,7 @@
     transform: scale(1.09);
   }
   #ns-app .price-line:hover {
-    background: #222735;
+    background: var(--raised);
   }
 }
 #ns-app .price-line {
@@ -2213,8 +2225,8 @@
 }
 #ns-app .price-line .pick,
 #ns-app .price-line:first-child .pick {
-  background: #2c3548;
-  color: #d9e7ff;
+  background: var(--wash);
+  color: var(--pale);
   min-width: 94px;
   transition:
     color 0.2s,
@@ -2222,18 +2234,18 @@
     box-shadow 0.2s;
 }
 #ns-app .price-line[aria-pressed='true'] {
-  background: linear-gradient(115deg, #273e65, #202c46);
+  background: linear-gradient(115deg, var(--on), var(--wash));
   box-shadow:
     inset 0 0 0 1px var(--ice),
-    0 5px 22px #3874fa22;
+    0 5px 22px var(--glow);
 }
 #ns-app .price-line[aria-pressed='true'] small {
-  color: #dae7ff;
+  color: var(--pale);
 }
 #ns-app .price-line[aria-pressed='true'] .pick {
   background: var(--blue);
   color: white;
-  box-shadow: 0 4px 17px #216cf742;
+  box-shadow: 0 4px 17px var(--glow);
 }
 #ns-app .price-line .name {
   margin-bottom: 5px;
@@ -2262,7 +2274,7 @@
   bottom: 89px;
   left: 13px;
   right: 13px;
-  background: #1a2030;
+  background: var(--panel);
   box-shadow:
     0 -7px 21px #0c0e14aa,
     inset 0 1px 0 #ffffff19;
@@ -2345,7 +2357,7 @@
   isolation: isolate;
   box-shadow:
     inset 0 1px 0 #ffffff33,
-    inset 0 0 0 1px #b6d2ff18,
+    inset 0 0 0 1px #ffffff18,
     0 11px 20px #0003;
   display: flex;
   flex-direction: column;
@@ -2354,8 +2366,8 @@
   padding: 19px;
   min-height: 217px;
   background:
-    radial-gradient(ellipse at 2% -10%, #454561 0%, transparent 65%),
-    linear-gradient(125deg, #2c3044, #161d2e 75%);
+    radial-gradient(ellipse at 2% -10%, var(--flare) 0%, transparent 65%),
+    linear-gradient(125deg, var(--wash), var(--panel) 75%);
   transform: rotateY(0deg) translateZ(0.4px);
 }
 #ns-app .pass-face[aria-hidden='true'] {
@@ -2383,7 +2395,7 @@
 #ns-app .pass-face .eyebrow {
   font-size: 10px;
   letter-spacing: 1.8px;
-  color: #d6dafa;
+  color: var(--pale);
 }
 #ns-app .pass-face .namebox {
   display: flex;
@@ -2403,7 +2415,7 @@
 }
 #ns-app .pass-face .namebox small {
   font-size: 13px;
-  color: #ced5eb;
+  color: var(--pale);
   margin-top: 3px;
 }
 #ns-app .pass-face .badge {
@@ -2415,7 +2427,7 @@
   border-radius: 24px;
   min-height: 42px;
   padding: 8px 13px;
-  background: #e6eeff;
+  background: var(--pale);
   color: #141b31;
   display: flex;
   align-items: center;
@@ -2423,7 +2435,7 @@
 }
 #ns-app .pass-back {
   transform: rotateY(180deg) translateZ(0.4px);
-  background: linear-gradient(120deg, #202c49, #151a27);
+  background: linear-gradient(120deg, var(--wash), var(--panel));
   flex-direction: row;
   align-items: center;
   gap: 14px;
@@ -2484,11 +2496,11 @@
   height: 100%;
 }
 #ns-app .bot-url {
-  color: #c6dbff;
+  color: var(--ice);
   user-select: text;
   padding: 12px;
   border-radius: 13px;
-  background: #101522;
+  background: var(--well);
   text-align: center;
 }
 #ns-app .pass-caption {
@@ -2512,7 +2524,7 @@
   height: 5px;
   width: 5px;
   border-radius: 9px;
-  background: #424858;
+  background: var(--control);
   transition:
     width 0.25s,
     background 0.25s;
@@ -2678,7 +2690,7 @@
   box-shadow: none;
 }
 #ns-app .lookbook [aria-pressed='true'] .art {
-  outline: 2px solid #6eb0ff;
+  outline: 2px solid var(--ice);
   outline-offset: 1px;
 }
 #ns-app .lookbook .art * {
@@ -2689,7 +2701,7 @@
 }
 #ns-app .lookrow {
   font-size: 12px;
-  color: #b5c6e4;
+  color: var(--pale);
 }
 #ns-app .art {
   box-shadow: 0 11px 26px #0006;
@@ -3129,7 +3141,7 @@
   gap: 8px;
 }
 #ns-app .poster-range input[type='range'] {
-  accent-color: #578dff;
+  accent-color: var(--blue);
   padding: 0;
   min-height: 30px;
 }
@@ -3327,7 +3339,7 @@
   font-size: 16px;
 }
 #ns-app .hotmodes button:not(.primary) {
-  background: #10131a;
+  background: var(--well);
 }
 #ns-app .hotmodes button.primary small,
 #ns-app .surface > small {
@@ -3346,7 +3358,7 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  background: #0e1119;
+  background: var(--well);
   color: white;
   font-size: 16px;
   border-radius: 15px;
@@ -3375,7 +3387,7 @@
   top: -8px;
   right: -2px;
   z-index: 1;
-  background: #0b0c11;
+  background: var(--well);
   border: 1px solid #ffffff40;
   color: white;
   font:
@@ -3397,7 +3409,7 @@
   display: flex;
   gap: 6px;
   align-items: center;
-  background: #10131b;
+  background: var(--well);
   border-radius: 17px;
   padding: 0 15px;
   font-size: 23px;
@@ -3429,7 +3441,7 @@
 }
 #ns-app .swatches .colordot {
   box-shadow: none;
-  background: #2c303a;
+  background: var(--raised);
 }
 #ns-app .swatches input {
   position: absolute;
@@ -3439,12 +3451,12 @@
 #ns-app .heatfoot {
   position: sticky;
   bottom: -24px;
-  background: #191c25;
+  background: var(--panel);
   padding: 10px 0 15px;
   display: grid;
   gap: 7px;
   z-index: 3;
-  box-shadow: 0 -10px 18px #191c25;
+  box-shadow: 0 -10px 18px var(--panel);
 }
 #ns-app .heatfoot + [role='alert'] {
   display: none;
@@ -3515,15 +3527,15 @@
   isolation: isolate;
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 115% 10%, #a1a1ff60, transparent 58%),
-    linear-gradient(128deg, #1f2747, #291e3e 90%);
+    radial-gradient(ellipse at 115% 10%, var(--glow), transparent 58%),
+    linear-gradient(128deg, var(--wash), var(--wash) 90%);
   border-radius: var(--r);
   padding: 20px;
   color: #ffefd6;
   box-shadow: inset 0 0 0 1px #fff3;
 }
 #ns-app .member small {
-  color: #d5cfe4;
+  color: var(--pale);
 }
 #ns-app .member .etch {
   position: absolute;
@@ -3613,19 +3625,19 @@
   }
 }
 #ns-app .tgbox {
-  background: #192838;
+  background: var(--wash);
   border-radius: 20px;
   overflow: hidden;
 }
 #ns-app .tghead {
   padding: 12px;
-  background: #233247;
+  background: var(--wash);
 }
 #ns-app .tgfeed {
   padding: 13px;
   background:
     radial-gradient(#ffffff0e 1px, transparent 1.5px) 0 0/14px 14px,
-    linear-gradient(130deg, #142339, #163037);
+    linear-gradient(130deg, var(--wash), var(--wash));
   display: grid;
   gap: 11px;
   max-height: 430px;
@@ -3645,7 +3657,7 @@
   gap: 3px;
 }
 #ns-app .bubble > div {
-  background: #263a51;
+  background: var(--on);
   padding: 12px;
   border-radius: 15px 15px 15px 4px;
   display: grid;
@@ -3655,11 +3667,11 @@
 #ns-app .bubble small {
   text-align: right;
   font-size: 11px;
-  color: #b1c9da;
+  color: var(--pale);
 }
 #ns-app .bubble .tgbtn {
   text-align: center;
-  background: #47729468;
+  background: var(--glow);
   padding: 12px;
   border-radius: 7px;
 }
@@ -3690,7 +3702,7 @@
   appearance: none;
   display: block;
   padding: 3px;
-  background: #383e4c;
+  background: var(--control);
   border-radius: 24px;
   width: 45px;
   height: 27px;
@@ -3776,7 +3788,7 @@
   overflow-wrap: normal;
 }
 #ns-app .sheet .tgfeed .bubble strong {
-  color: #bbdaff;
+  color: var(--ice);
 }
 #ns-app .sheet .tgfeed p {
   font-size: 14px;
@@ -3858,7 +3870,7 @@
 
 html,
 body {
-  background: #0c0e14;
+  background: var(--studio-floor, #0c0e14);
   overscroll-behavior: none;
   margin: 0;
   padding: 0;
@@ -3901,7 +3913,7 @@ body {
   z-index: 9;
   right: 5px;
   bottom: 80px;
-  background: #2240a3;
+  background: var(--studio-accent, #306beb);
   color: white;
 }
 #ns-app :is(button, input, select, textarea, a) {
@@ -4236,7 +4248,7 @@ body:has(#ns-splash:not(.leaving)) {
   gap: 14px;
   width: 100%;
   isolation: isolate;
-  background: linear-gradient(115deg, var(--blue), color-mix(in srgb, var(--blue), #0a132a 36%));
+  background: linear-gradient(115deg, var(--blue), color-mix(in srgb, var(--blue), var(--floor) 36%));
   color: white;
 }
 #ns-app .mail-hero h2 {
@@ -4304,7 +4316,7 @@ body:has(#ns-splash:not(.leaving)) {
   font-size: 12px;
 }
 #ns-app .mail-preview {
-  background: radial-gradient(circle at 85% 15%, #33487e, #172038 69%);
+  background: radial-gradient(circle at 85% 15%, var(--flare), var(--panel) 69%);
   padding: 17px;
   border-radius: 22px;
 }
@@ -4316,7 +4328,7 @@ body:has(#ns-splash:not(.leaving)) {
   color: #c4cfe4;
 }
 #ns-app .mail-message {
-  background: #242f43;
+  background: var(--wash);
   box-shadow: 0 5px 16px #0e162840;
   padding: 15px;
   border-radius: 17px 17px 17px 5px;
@@ -4332,7 +4344,7 @@ body:has(#ns-splash:not(.leaving)) {
 }
 #ns-app .mail-message i {
   font-weight: 600;
-  color: #c6d6ef;
+  color: var(--pale);
   font-size: 13px;
 }
 #ns-app .mail-link {
@@ -4342,8 +4354,8 @@ body:has(#ns-splash:not(.leaving)) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: #c4dfff;
-  background: #4872aa60;
+  color: var(--ice);
+  background: var(--glow);
   font-weight: 800;
   padding: 11px;
 }
@@ -4614,11 +4626,11 @@ body:has(#ns-splash:not(.leaving)) {
 #ns-app .feedback-visit,
 #ns-app .feedback-finish {
   padding: 20px;
-  background: linear-gradient(120deg, #26082f, color-mix(in srgb, var(--blue) 35%, #24152b));
+  background: linear-gradient(120deg, var(--well), color-mix(in srgb, var(--blue) 35%, var(--panel)));
   border: 1px solid #e3c9ff26;
 }
 #ns-app .feedback-visit small {
-  color: #ebdff9;
+  color: var(--pale);
 }
 #ns-app .feedback-visit .monogram {
   width: 50px;
@@ -4715,5 +4727,135 @@ body:has(#ns-splash:not(.leaving)) {
   height: 54px;
 }
 #ns-app .feedback-finish p {
-  color: #f3eaff;
+  color: var(--pale);
+}
+
+#ns-app .person {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+#ns-app .ornament {
+  position: absolute;
+  top: 0;
+  right: 3%;
+  width: min(32%, 124px);
+  height: auto;
+  z-index: -1;
+  pointer-events: none;
+}
+#ns-app .hero .ornament {
+  width: 34%;
+  right: 0;
+}
+#ns-app .person .ornament {
+  right: 0;
+  width: 25%;
+}
+#ns-app .person:has([data-go^='person']) .ornament {
+  right: 17%;
+  width: 21%;
+  opacity: 0.6;
+}
+#ns-app :is(.pass-front, .member) .ornament {
+  right: 12%;
+}
+#ns-app .season {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  position: relative;
+  isolation: isolate;
+  background: var(--panel);
+  border-radius: 18px;
+  padding: 12px 14px;
+  min-height: 84px;
+  font-weight: 850;
+  font-size: 14px;
+}
+#ns-app .season .ornament {
+  width: 76px;
+  right: auto;
+  left: 5px;
+}
+#ns-app .season > span:first-of-type {
+  margin-top: auto;
+}
+#ns-app .season[aria-pressed='true'] {
+  background: linear-gradient(115deg, var(--on), var(--wash));
+  box-shadow: inset 0 0 0 1px var(--ice);
+}
+#ns-app .season > svg:not(.ornament) {
+  color: var(--soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ns-app:not(.still) .ornament .glints {
+    animation: twinkle 3s ease-in-out infinite alternate;
+  }
+}
+@keyframes twinkle {
+  from {
+    opacity: 0.42;
+  }
+  to {
+    opacity: 1;
+  }
+}
+#ns-app .journal-date {
+  margin-top: 5px;
+}
+#ns-app .journal-date:first-letter {
+  text-transform: uppercase;
+}
+#ns-app .journal-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 16px;
+  gap: 10px;
+  text-align: left;
+  background: linear-gradient(118deg, var(--wash), var(--panel) 75%);
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: var(--r);
+}
+#ns-app .journal-time {
+  font-size: 17px;
+  font-weight: 900;
+  color: var(--pale);
+  align-self: start;
+}
+#ns-app .journal-time small {
+  font-size: 11px;
+}
+#ns-app .journal-cost {
+  font-size: 13px;
+  font-weight: 850;
+}
+#ns-app .journal-row .status {
+  font-size: 11px;
+  margin-top: 7px;
+  padding: 4px 8px;
+}
+@media (max-width: 380px) {
+  #ns-app .journal-row {
+    grid-template-columns: auto minmax(0, 1fr) 16px;
+    row-gap: 2px;
+  }
+  #ns-app .journal-row > .grow {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  #ns-app .journal-row > svg {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  #ns-app .journal-cost {
+    grid-column: 1;
+    font-size: 11px;
+  }
+  #ns-app .banklist .checked-dot {
+    top: 5px;
+    right: 5px;
+    width: 16px;
+    height: 16px;
+  }
 }

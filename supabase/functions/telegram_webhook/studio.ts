@@ -269,10 +269,10 @@ async function book(p: any, u: any, master: boolean) {
   );
   const w = await result(db.from('slots').select('slot_time').eq('id', a.slot_id).single());
   const msg = formatMoscow(w.slot_time) + ' МСК · ' + a.service;
-  if (master && a.chat_id) await push(a.chat_id, 0, 'Запись подтверждена', msg, 'my_bookings');
+  if (master && a.chat_id) await push(a.chat_id, 0, 'Запись подтверждена', msg, 'my_bookings&visit=' + a.id);
   if (!master)
     await Promise.allSettled([
-      push(MASTER_CHAT_ID, 0, 'Ожидается предоплата', a.client_name + ' · ' + msg, 'deposits'),
+      push(MASTER_CHAT_ID, 0, 'Ожидается предоплата', a.client_name + '\n' + msg, 'journal&visit=' + a.id),
       prefs(uid).then((p) => (p.on?.[1] === false ? undefined : sendPaymentMessage(uid, a))),
     ]);
   return { id: a.id };
@@ -386,7 +386,7 @@ async function change(p: any, u: any, m: boolean) {
           ' ' +
           when +
           (!p.dest && a.prepayment_amount ? ' · По вопросу возврата свяжитесь с мастером.' : ''),
-        'my_bookings',
+        p.dest ? 'my_bookings&visit=' + p.id : 'my_bookings',
       );
       return;
     }
@@ -440,7 +440,7 @@ async function change(p: any, u: any, m: boolean) {
           0,
           'Визит подтверждён',
           row.service + ' · ' + formatMoscow(old.slots.slot_time),
-          'my_bookings',
+          'my_bookings&visit=' + p.id,
         );
       return;
     }
@@ -482,10 +482,19 @@ async function change(p: any, u: any, m: boolean) {
       });
       return;
     }
-    case 'appearance':
+    case 'appearance': {
+      const season = p.season ?? (await setting('appearance'))?.season ?? 0;
+      check(Number.isInteger(season) && season >= 0 && season <= 3);
       check(number(p.skin, 5) && [14, 24, 30].includes(p.radius));
-      await put('appearance', { skin: p.skin, radius: p.radius, motion: !!p.motion, haptic: !!p.haptic });
+      await put('appearance', {
+        season,
+        skin: p.skin,
+        radius: p.radius,
+        motion: !!p.motion,
+        haptic: !!p.haptic,
+      });
       return;
+    }
     case 'profile': {
       check(text(p.name) && text(p.city) && text(p.nick));
       await put('profile', {

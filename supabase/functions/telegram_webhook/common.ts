@@ -20,6 +20,15 @@ export const button = (text: string, screen: string) => ({
   text,
   web_app: { url: appUrl + '?screen=' + screen },
 });
+export function notice(title: string, lines: string[], actions: ReturnType<typeof button>[][]) {
+  const clean = (s: string) =>
+    String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return {
+    parse_mode: 'HTML',
+    text: '<b>' + clean(title) + '</b>\n\n<blockquote>' + lines.map(clean).join('\n') + '</blockquote>',
+    reply_markup: { inline_keyboard: actions },
+  };
+}
 export async function prefs(id: string) {
   return (
     (await result(db.from('ns_clients').select('preferences').eq('id', id).maybeSingle()))?.preferences || {}
@@ -30,16 +39,20 @@ export async function push(id: string, k: number, title: string, msg: string, sc
   const p = await prefs(id).catch(() => null);
   if (!p) return;
   if (p.on?.[k] === false) return;
-  const escape = (s: string) =>
-    String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  await tg('sendMessage', {
-    chat_id: id,
-    text: '<b>' + escape(title) + '</b>\n\n<blockquote>' + escape(msg) + '</blockquote>',
-    parse_mode: 'HTML',
-    reply_markup: {
-      inline_keyboard: [[button(id === MASTER_CHAT_ID ? 'Открыть кабинет' : 'Открыть NailSpace', screen)]],
-    },
-  });
+  const labels: Record<string, string> = {
+    journal: 'Открыть журнал',
+    my_bookings: 'Мои записи',
+    rewards: 'Моя карта',
+    loyalty: 'Проверить бонус',
+    deposits: 'К предоплатам',
+    calendar: 'Открыть график',
+    cash: 'Открыть кассу',
+    reviews: 'К отзывам',
+  };
+  const label = screen.includes('&visit=')
+    ? 'Открыть запись'
+    : labels[screen] || (id === MASTER_CHAT_ID ? 'Открыть кабинет' : 'Открыть NailSpace');
+  await tg('sendMessage', { chat_id: id, ...notice(title, [msg], [[button(label, screen)]]) });
 }
 export async function allPages(query: () => any) {
   const rows: any[] = [];

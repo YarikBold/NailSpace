@@ -1,8 +1,8 @@
-import { deliverFollowups, reviewButton } from './followups.ts';
+import { deliverFollowups } from './followups.ts';
 import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
-import { button, local, prefs, push, result, setting } from './common.ts';
+import { button, notice, local, prefs, push, result, setting } from './common.ts';
 import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
@@ -73,33 +73,21 @@ Deno.serve(async (req) => {
             .lte('slots.slot_time', toIso)
             .order('slot_time', { foreignTable: 'slots', ascending: true });
 
-          let text = `☀️ Доброе утро! Записи на сегодня (${mskDay}):\n`;
-          const keyboard: any[] = [];
-          if (!list || list.length === 0) {
-            text += '\n📭 Записей на сегодня нет.';
-          } else {
-            list.forEach((a: any, i: number) => {
-              const slotTime = slotTimeValue(a.slots);
-              const t = new Date(slotTime).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
-              text += `\n${i + 1}. ${t} — ${a.client_name} | ${a.phone}\n   ✨ ${a.service}`;
-              keyboard.push([{ text: reminderCardLabel(slotTime, a.client_name), callback_data: `view_${a.id}` }]);
-              keyboard.push([
-                { text: '✅ Подтвердить', callback_data: `confirm_${a.id}` },
-                { text: '❌ Отменить', callback_data: `cancel_${a.id}` },
-              ]);
-            });
-            text += `\n\nВсего записей: ${list.length}`;
-          }
-          await tg('sendMessage', {
-            chat_id: MASTER_CHAT_ID,
-            text,
-            ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+          const rows = list || [];
+          const lines = rows.slice(0,8).map(a => {
+            const time = local(slotTimeValue(a.slots)).slice(11,16);
+            return time + '  ·  ' + String(a.client_name || 'Клиент').slice(0,60) + '  —  ' + String(a.service || 'Визит').slice(0,90);
           });
+          if (rows.length > 8) lines.push('Ещё в журнале · '+(rows.length-8));
+          if (!rows.length) lines.push('Сегодня записей нет. Можно открыть новые окошки.');
+          await tg('sendMessage', {chat_id: MASTER_CHAT_ID,
+            ...notice('Доброе утро  ·  '+new Date(fromIso).toLocaleDateString('ru-RU',{day:'numeric', month:'long', timeZone:'Europe/Moscow'}),
+              lines, [[button('Журнал записей','journal'),button('График','calendar')]])});
           await supabase.from('bot_digest_log').insert({ day: mskDay });
         }
       }
 
-      // --- 2. Ближайшие записи в течение часа: полные данные + фото ---
+      // --- 2. Ближайшие записи с кнопкой открытия в Mini App ---
       const nowIso = new Date().toISOString();
       const in60Iso = new Date(Date.now() + 1440 * 60000).toISOString();
       const { data: nearestList } = await supabase.from('appointments')
@@ -118,7 +106,7 @@ Deno.serve(async (req) => {
           if (!nearest.ns_master_reminded && eta<=(ownerPrefs.lead||60) && ownerPrefs.on?.[3]!==false && !(ownerPrefs.quiet && quiet)) {
             const claim=await result(supabase.from('appointments').update({ns_master_reminded:true}).eq('id',nearest.id)
               .eq('slot_id',nearest.slot_id).eq('ns_master_reminded',false).in('status',['new','confirmed']).select('id'));
-            if(claim.length)await sendCardWithPhotos(MASTER_CHAT_ID,nearest.id);
+            if(claim.length)await sendVisitCard(MASTER_CHAT_ID,nearest.id);
           }
           if(!nearest.chat_id||nearest.reminder_sent)continue;
           const options=await prefs(nearest.chat_id);
@@ -432,7 +420,7 @@ Deno.serve(async (req) => {
               chat_id: chatId,
               text: `✅ ${PHOTO_CAPTIONS[pend.kind] || pend.kind} — сохранено!\nОткрываю карточку записи…`,
             });
-            await sendCardWithPhotos(chatId, pend.appointment_id);
+            await sendVisitCard(chatId, pend.appointment_id);
           }
         }
         return json({ success: true });
@@ -443,6 +431,8 @@ Deno.serve(async (req) => {
         const chatId = String(update.message.chat.id);
         const isMaster = chatId === String(MASTER_CHAT_ID);
         const cmd = update.message.text.trim().toLowerCase().split('@')[0];
+        const journalCommands = ['/journal','/journal_all','/bookings','журнал','записи','📋 журнал'];
+        const isMenu = cmd.startsWith('/') || journalCommands.includes(cmd);
         const start=update.message.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/i);
         const invite=start?.[1]?.match(/^ref_([0-9a-f-]{36})$/);
         if (start && !isMaster && update.message.chat.type === 'private') {
@@ -458,6 +448,10 @@ Deno.serve(async (req) => {
         }
 
         if (!isMaster) {
+           if (['/my_bookings','/bookings','/journal','/my','мои записи','📋 мои записи','записи'].includes(cmd)) {
+             await tg('sendMessage',{chat_id:chatId,...clientBookings()});
+             return json({success:true});
+           }
            try {
          // Ввод текста (в т.ч. текстовый отзыв)
          const { data: pendRev } = await supabase.from('bot_pending_review')
@@ -488,7 +482,7 @@ Deno.serve(async (req) => {
                const { data: pastApps } = await supabase.from('appointments').select('id').eq('chat_id', chatId).limit(1);
                const hasPast = pastApps && pastApps.length > 0;
                const kb: any[] = [
-                 [{ text: '📅 Записаться', web_app: { url: 'https://yarikbold.github.io/NailSpace/miniapp/' } }],
+                 [button('Выбрать услугу','book')],
                  [button('Мои записи','my_bookings'),button('Моя карта','rewards')],
                  [button('Уведомления','alerts')]
                ];
@@ -508,12 +502,12 @@ Deno.serve(async (req) => {
         // Ввод нового контакта (режим редактирования)
         const { data: pendEdit } = await supabase.from('bot_pending_edit')
           .select('appointment_id, field').eq('chat_id', chatId).maybeSingle();
-        if (pendEdit?.field === 'contact') {
+        if (pendEdit?.field === 'contact' && !isMenu) {
           const newContact = update.message.text.trim();
           await supabase.from('appointments').update({ contact: newContact }).eq('id', pendEdit.appointment_id);
           await supabase.from('bot_pending_edit').delete().eq('chat_id', chatId);
           await tg('sendMessage', { chat_id: chatId, text: `✅ Контакт обновлён → ${newContact}` });
-          await sendCardWithPhotos(chatId, pendEdit.appointment_id);
+          await sendVisitCard(chatId, pendEdit.appointment_id);
           return json({ success: true });
         }
 
@@ -521,7 +515,7 @@ Deno.serve(async (req) => {
         const { data: pendCash } = await supabase.from('bot_pending_cash')
           .select('appointment_id').eq('chat_id', chatId).maybeSingle();
 
-        if (pendCash?.appointment_id) {
+        if (pendCash?.appointment_id && !isMenu) {
           const numMatch = update.message.text.replaceAll(',', '.').match(/\d+(?:\.\d{1,2})?/);
           if (!numMatch) {
             await tg('sendMessage', { chat_id: chatId, text: '⚠️ Пришли сумму числом, например: 750' });
@@ -548,43 +542,25 @@ Deno.serve(async (req) => {
         if (start || cmd === '/help') {
           await tg('sendMessage', {
             chat_id: chatId,
-            parse_mode:'HTML',text:'<b>✦ NailSpace · кабинет мастера</b>\n\n<blockquote>/journal · ближайшие визиты\n/payments · переводы на проверке\n/slots · свободное время\n/cashbox_day · касса за день</blockquote>',
-            reply_markup:{inline_keyboard:[[button('Открыть кабинет','master')],[button('График','calendar'),button('Предоплаты','deposits')],[button('Касса','cash'),button('Канал','channel')],[button('Рассылка клиентам','broadcast')],[button('Настроить уведомления','alerts')]]},
+            ...notice('✦  NailSpace  ·  Кабинет мастера',
+              ['Все визиты собраны в журнале. Открой запись, чтобы проверить перевод, перенести визит или внести оплату.'],
+              [[button('Журнал записей','journal')],[button('Мой кабинет','master'),button('График','calendar')],
+               [button('Предоплаты','deposits'),button('Касса','cash')],
+               [button('Клиенты','people'),button('Канал','channel')],
+               [button('Рассылка','broadcast'),button('Уведомления','alerts')]]),
           });
-          return json({ success: true });
+          return json({success:true});
         }
-
         if (cmd === '/payments') {
-          const { data, error } = await supabase.from('appointments')
-            .select('id, client_name, prepayment_amount, slots!inner(slot_time)').eq('status', 'payment_review')
-            .order('slots(slot_time)').limit(25);
-          if (error) throw error;
-          await tg('sendMessage', { chat_id: chatId, text: data.length ? 'Предоплаты на проверке' : 'Предоплат на проверке пока нет.',
-            reply_markup: { inline_keyboard: data.map(row => [{
-              text: `${formatMoscow(slotTimeValue(row.slots))} · ${row.client_name} · ${row.prepayment_amount} ₽`,
-              callback_data: `view_${row.id}`,
-            }]) },
-          });
-          return json({ success: true });
+          await tg('sendMessage', {chat_id:chatId,...notice('Предоплаты',
+            ['Сверь сумму перевода с выпиской банка и подтверди оплату в карточке клиента.'],
+            [[button('Проверить предоплаты','deposits')]])});
+          return json({success:true});
         }
-
-        if (cmd === '/journal') {
-          const j = await buildJournal();
-          const payload: any = { chat_id: chatId, text: j.text, parse_mode: 'Markdown' };
-          if (j.keyboard) payload.reply_markup = { inline_keyboard: j.keyboard };
-          await tg('sendMessage', payload);
-          return json({ success: true });
+        if (journalCommands.includes(cmd)) {
+          await tg('sendMessage', {chat_id:chatId,...masterJournal()});
+          return json({success:true});
         }
-
-        if (cmd === '/journal_all') {
-          const m = await buildAllMenu();
-          await tg('sendMessage', {
-            chat_id: chatId, text: m.text, parse_mode: 'Markdown',
-            reply_markup: { inline_keyboard: m.keyboard },
-          });
-          return json({ success: true });
-        }
-
         if (cmd.startsWith('/cashbox')) {
           const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' });
           let fromIso: string | null = null;
@@ -601,19 +577,16 @@ Deno.serve(async (req) => {
 
           const list = rows || [];
           const total = list.reduce((s, a) => s + Number(a.price || 0), 0);
-          let text = `💰 *КАССА — ${title}*\nВыполнено заказов: *${list.length}*\nИтого: *${total} ₽*`;
-          list.slice(0, 30).forEach(a => {
-            text += `\n• ${a.completed_at ? new Date(a.completed_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }) : '—'} — ${a.client_name} — ${a.price} ₽`;
-          });
-          if (list.length > 30) text += `\n…и ещё ${list.length - 30}`;
-          await tg('sendMessage', { chat_id: chatId, text: text, parse_mode: 'Markdown' });
-          return json({ success: true });
+          await tg('sendMessage',{chat_id:chatId,...notice('Касса  ·  '+title.toLowerCase(),
+            [total.toLocaleString('ru-RU')+' ₽  ·  выручка','Завершено визитов  ·  '+list.length],
+            [[button('Касса и аналитика','cash'),button('Визиты','journal&tab=done')]])});
+          return json({success:true});
         }
-
         if (cmd === '/slots') {
-          const g = buildSlotsGrid();
-          await tg('sendMessage', { chat_id: chatId, text: g.text, parse_mode: 'Markdown', reply_markup: { inline_keyboard: g.keyboard } });
-          return json({ success: true });
+          await tg('sendMessage',{chat_id:chatId,...notice('График работы',
+            ['Выбери день, чтобы отметить свободное время или настроить горячие окна.'],
+            [[button('Открыть график','calendar'),button('Карточка окон','poster')]])});
+          return json({success:true});
         }
 
         if (cmd === '/slots_week') {
@@ -677,113 +650,30 @@ Deno.serve(async (req) => {
           const submitted = await submitPayment(id, String(chatId));
           await answerCallbackQuery(cb.id, submitted ? 'Отправлено мастеру на проверку.' : 'Резерв истёк или запись уже обработана.');
           if (submitted) await updatePaymentPrompt(cb, '💳 Мастер проверяет предоплату. Подтверждение придёт сюда.',
-            [[{ text: 'Отменить запись', callback_data: `cbook_cancel_${id}` }]]);
+            [[button('Открыть запись','my_bookings&visit='+id)]]);
           return json({ success: true });
         }
         if (cb.data.startsWith('cbook_cancel_')) {
           const canceled = await cancelBooking(cb.data.slice('cbook_cancel_'.length), String(chatId));
           await answerCallbackQuery(cb.id, canceled ? 'Запись отменена.' : 'Запись уже закрыта.');
-          if (canceled) await updatePaymentPrompt(cb, 'Запись отменена. Окошко снова свободно.', []);
+          if (canceled) await updatePaymentPrompt(cb, 'Запись отменена. Окошко снова свободно.', [[button('Выбрать другое время','book')]]);
           return json({ success: true });
         }
         if (cb.data.startsWith('attend_')) {
           const [, id, version] = cb.data.split('_');
           const confirmed = await confirmAttendance(id, String(chatId), version);
           await answerCallbackQuery(cb.id, confirmed ? 'Спасибо, до встречи!' : 'Запись уже недоступна.');
-          if (confirmed) await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } });
+          if (confirmed) await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId,
+            reply_markup: { inline_keyboard: cb.message.reply_markup?.inline_keyboard?.filter((row:any[]) => !row.some(b=>b.callback_data===cb.data)) || [[button('Моя запись','my_bookings&visit='+id)]] } });
           return json({ success: true });
         }
 
         // ===== Клиентские кнопки =====
         if (!isMaster) {
-           if (cb.data === 'cbook_start') {
+           if (/^cbook_/.test(cb.data)) {
              await answerCallbackQuery(cb.id, '');
-             const kb = await serviceKeyboard('cbook_svc_');
-             await editMessageText(chatId, messageId, '✨ *Выбери услугу:*', kb);
-             return json({ success: true });
-           }
-           if (cb.data === 'cbook_repeat') {
-             await answerCallbackQuery(cb.id, '');
-             const { data: past } = await supabase.from('appointments').select('client_name, phone').eq('chat_id', String(chatId)).order('created_at', { ascending: false }).limit(1);
-             if (past && past.length > 0) {
-                // Вместо прямого выбора дня, сохраняем данные и кидаем на выбор услуги
-                await supabase.from('bot_pending_booking').upsert({ chat_id: String(chatId), client_name: past[0].client_name, step: 'repeat_svc' });
-                const kb = await serviceKeyboard('cbook_svc_');
-                await editMessageText(chatId, messageId, '🔄 *Повторная запись*\n\n✨ *Выбери услугу:*', kb);
-             } else {
-                const kb = await serviceKeyboard('cbook_svc_');
-                await editMessageText(chatId, messageId, '✨ *Выбери услугу:*', kb);
-             }
-             return json({ success: true });
-           }
-           if (cb.data.startsWith('cbook_svc_')) {
-             const key = cb.data.slice('cbook_svc_'.length);
-             const svc = (await activeServices()).find((v:{key:string})=>v.key===key);
-             if (!svc) {
-               await answerCallbackQuery(cb.id, 'Прайс обновился. Выберите услугу заново.');
-               await editMessageText(chatId, messageId, 'Услуги', await serviceKeyboard('cbook_svc_'));
-               return json({success:true});
-             }
-             await result(supabase.from('bot_pending_booking').upsert({chat_id:String(chatId),service_id:svc.id}));
-             await answerCallbackQuery(cb.id, '');
-             const days = await buildClientDays();
-             await editMessageText(chatId, messageId, days.text, days.keyboard);
-             return json({ success: true });
-           }
-           if (cb.data === 'cbook_days') {
-             await answerCallbackQuery(cb.id, '');
-             const days = await buildClientDays();
-             await editMessageText(chatId, messageId, days.text, days.keyboard);
-             return json({ success: true });
-           }
-           if (cb.data.startsWith('cbook_day_')) {
-             const day = cb.data.split('_')[2];
-             await answerCallbackQuery(cb.id, '');
-             const slots = await buildClientSlots(day);
-             await editMessageText(chatId, messageId, slots.text, slots.keyboard);
-             return json({ success: true });
-           }
-           if (cb.data.startsWith('cbook_time_')) {
-             const slotId = cb.data.split('_')[2];
-             const { data: pend } = await supabase.from('bot_pending_booking').select('*').eq('chat_id', String(chatId)).maybeSingle();
-             
-             if (pend?.step === 'repeat_svc' || pend?.step === 'repeat_day') {
-               const { data: past } = await supabase.from('appointments').select('phone').eq('chat_id', String(chatId))
-                 .neq('phone', 'Telegram').order('created_at', { ascending: false }).limit(1);
-               if (past?.length) {
-                 await answerCallbackQuery(cb.id, '');
-                 await finishChatBooking(String(chatId), { ...pend, slot_id: slotId }, past[0].phone, cb.from.username);
-                 return json({ success: true });
-               }
-             }
-
-             await supabase.from('bot_pending_booking').update({ slot_id: slotId, step: 'name' }).eq('chat_id', String(chatId));
-             await answerCallbackQuery(cb.id, '');
-             await tg('sendMessage', {
-               chat_id: chatId,
-               text: '👤 Напиши свое Имя и Фамилию в чат 👇',
-             });
-             return json({ success: true });
-           }
-           if (cb.data === 'cbook_my') {
-             await answerCallbackQuery(cb.id, '');
-             await tg('sendMessage', {
-               chat_id: chatId,
-               text: 'Пожалуйста, используй новую кнопку «📋 Мои записи» в главном меню бота (/start), чтобы открыть список записей.'
-             });
-             return json({ success: true });
-           }
-           if (cb.data === 'cbook_menu') {
-             await answerCallbackQuery(cb.id, '');
-             const { data: pastApps } = await supabase.from('appointments').select('id').eq('chat_id', String(chatId)).limit(1);
-             const hasPast = pastApps && pastApps.length > 0;
-             const kb = [
-               [{ text: '📅 Записаться', callback_data: 'cbook_start' }],
-               [{ text: '📋 Мои записи', callback_data: 'cbook_my' }]
-             ];
-             if (hasPast) kb.push([{ text: '🔄 Повторная запись', callback_data: 'cbook_repeat' }]);
-             await editMessageText(chatId, messageId, '👋 Главное меню:\nЗдесь ты можешь записаться на маникюр или посмотреть свои активные записи.', kb);
-             return json({ success: true });
+             await tg('sendMessage', {chat_id:chatId,...clientBookings()});
+             return json({success:true});
            }
            const parts = cb.data.split('_');
            const action = parts[0];
@@ -843,29 +733,10 @@ Deno.serve(async (req) => {
 
         // ===== Мастер =====
         // Навигация
-        if (cb.data === 'back_journal') {
+        if (['back_journal','all_journal','upcoming_list','completed_list'].includes(cb.data)) {
           await answerCallbackQuery(cb.id, '');
-          const j = await buildJournal();
-          await editMessageText(chatId, messageId, j.text, j.keyboard);
-          return json({ success: true });
-        }
-        if (cb.data === 'all_journal') {
-          await answerCallbackQuery(cb.id, '');
-          const m = await buildAllMenu();
-          await editMessageText(chatId, messageId, m.text, m.keyboard);
-          return json({ success: true });
-        }
-        if (cb.data === 'upcoming_list') {
-          await answerCallbackQuery(cb.id, '');
-          const j = await buildJournal();
-          await editMessageText(chatId, messageId, j.text, j.keyboard);
-          return json({ success: true });
-        }
-        if (cb.data === 'completed_list') {
-          await answerCallbackQuery(cb.id, '');
-          const c = await buildCompleted();
-          await editMessageText(chatId, messageId, c.text, c.keyboard);
-          return json({ success: true });
+          await tg('sendMessage',{chat_id:chatId,...masterJournal(cb.data==='completed_list')});
+          return json({ success:true });
         }
         if (cb.data === 'cashno') {
           await supabase.from('bot_pending_cash').delete().eq('chat_id', String(chatId));
@@ -1066,13 +937,9 @@ Deno.serve(async (req) => {
 
         if (action === 'view') {
           await answerCallbackQuery(cb.id, '');
-          const card = await buildCard(appointmentId);
-          if (!card) return json({ success: true });
-          await sendCardWithPhotos(chatId, appointmentId);
-          await deleteMessage(chatId, messageId);
+          await sendVisitCard(chatId, appointmentId);
           return json({ success: true });
         }
-
         if (action === 'cash') {
           await supabase.from('bot_pending_cash')
             .upsert({ chat_id: String(chatId), appointment_id: appointmentId });
@@ -1095,8 +962,7 @@ Deno.serve(async (req) => {
 
           await supabase.from('bot_pending_cash').delete().eq('chat_id', String(chatId));
           await answerCallbackQuery(cb.id, `Внесено в кассу: ${amount} ₽ 💰`);
-          const m = await buildAllMenu();
-          await editMessageText(chatId, messageId, m.text, m.keyboard);
+          await tg('editMessageText',{chat_id:chatId,message_id:messageId,...masterJournal(true)});
           return json({ success: true });
         }
 
@@ -1148,13 +1014,7 @@ Deno.serve(async (req) => {
           const { data: app, error } = await supabase.rpc('nailspace_delete_booking', { p_id: appointmentId });
           if (error) throw error;
           await answerCallbackQuery(cb.id, app?.id ? 'Запись удалена 🗑' : 'Запись уже удалена.');
-          if (app?.status === 'completed') {
-            const c = await buildCompleted();
-            await editMessageText(chatId, messageId, c.text, c.keyboard);
-          } else {
-            const j = await buildJournal();
-            await editMessageText(chatId, messageId, j.text, j.keyboard);
-          }
+          await tg('editMessageText',{chat_id:chatId,message_id:messageId,...masterJournal(app?.status==='completed')});
           return json({ success: true });
         }
 
@@ -1190,7 +1050,7 @@ async function finishChatBooking(chatId: string, pending: { slot_id: string; ser
   if (booking) await sendPaymentMessage(chatId, booking);
 }
 
-async function updatePaymentPrompt(callback: any, text: string, keyboard: { text: string; callback_data: string }[][]) {
+async function updatePaymentPrompt(callback: any, text: string, keyboard: ReturnType<typeof button>[][]) {
   const { chat, message_id, rich_message } = callback.message;
   if (rich_message) {
     await tg('editMessageText', {
@@ -1210,7 +1070,7 @@ async function confirmBooking(id: string) {
   const { data, error } = await supabase.from('appointments').update({ status: 'confirmed' })
     .eq('id', id).eq('status', 'new').select('chat_id').maybeSingle();
   if (error) throw error;
-  if (data?.chat_id) await tg('sendMessage', { chat_id: data.chat_id, text: '✅ Мастер подтвердила твою запись. До встречи! 💅' });
+  if (data?.chat_id) await tg('sendMessage', { chat_id: data.chat_id, ...notice('Запись подтверждена',['До встречи в NailSpace!'],[[button('Открыть запись','my_bookings&visit='+id)]]) });
   return Boolean(data);
 }
 
@@ -1233,213 +1093,36 @@ function slotTimeValue(slots: any) {
   return Array.isArray(slots) ? slots[0]?.slot_time : slots?.slot_time;
 }
 
-function reminderCardLabel(slotTime: string, clientName: string) {
-  const date = new Date(slotTime).toLocaleString('ru-RU', {
-    weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-    timeZone: 'Europe/Moscow',
-  });
-  return Array.from(`🔍 ${date} — ${clientName}`).slice(0, 64).join('');
+function masterJournal(done = false) {
+  return notice('✦  NailSpace  ·  Журнал записей',
+    [done ? 'Завершённые визиты и суммы оплат.' : 'Записи по дням, предоплаты и история визитов. Нажми на визит, чтобы открыть карточку клиента.'],
+    [[button(done ? 'Завершённые визиты' : 'Открыть журнал', done ? 'journal&tab=done' : 'journal')],
+     [button('График','calendar'),button('Касса','cash')]]);
+}
+function clientBookings() {
+  return notice('✦  NailSpace  ·  Мои записи',
+    ['Здесь можно проверить время и предоплату, посмотреть историю визитов и оставить отзыв.'],
+    [[button('Мои записи','my_bookings')],[button('Выбрать услугу','book')]]);
 }
 
-// Карточка записи: контакт, статусы фото, кнопки управления
+// Compact fallback for actions on previously issued Telegram keyboards.
 async function buildCard(id: string) {
   const { data: a } = await supabase.from('appointments')
-    .select('id, client_name, phone, contact, service, comment, price, status, prepayment_amount, payment_confirmed_at, attendance_confirmed_at, slots!inner ( slot_time )')
-    .eq('id', id).single();
+    .select('id,client_name,service,status,slots!inner(slot_time)').eq('id',id).maybeSingle();
   if (!a) return null;
-
-  const { data: photos } = await supabase.from('appointment_photos')
-    .select('kind').eq('appointment_id', id);
-  const hasBefore = (photos || []).some(p => p.kind === 'before');
-  const hasRef = (photos || []).some(p => p.kind === 'ref');
-
-  const time = new Date(slotTimeValue(a.slots)).toLocaleString('ru-RU', {
-    weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
-  });
-
-  const text =
-    `📋 *ЗАПИСЬ*\n` +
-    `📅 ${time}\n` +
-    `👤 ${escapeMarkdown(a.client_name)} | 📞 ${escapeMarkdown(a.phone)}\n` +
-    `🔗 Контакт: ${escapeMarkdown(a.contact || '—')}\n` +
-    `✨ ${escapeMarkdown(a.service)}\n` +
-    `💰 Ориентир: ${a.price} ₽\n` +
-    `📝 ${escapeMarkdown(a.comment || '—')}\n` +
-    `📷 Фото «исходник»: ${hasBefore ? '✅ есть' : '❌ нет'}\n` +
-    `📸 Референс: ${hasRef ? '✅ есть' : '❌ нет'}\n` +
-    (a.prepayment_amount === null ? '' : `💳 Предоплата: ${a.prepayment_amount} ₽${a.payment_confirmed_at ? ' · получена' : ''}\n`) +
-    (a.attendance_confirmed_at ? '✅ Клиентка подтвердила визит\n' : '') +
-    `Статус: ${statusRu(a.status)}`;
-
-  const keyboard: { text: string; callback_data: string }[][] = [];
-  if (a.status === 'payment_review') keyboard.push([
-    { text: '✅ Подтвердить оплату', callback_data: `payok_${id}` },
-    { text: '❌ Отклонить', callback_data: `payno_${id}` },
-  ]);
-  if (a.status === 'new') keyboard.push([{ text: '✅ Подтвердить', callback_data: `confirm_${id}` }]);
-  if (a.status === 'new' || a.status === 'confirmed') {
-    keyboard.push([{ text: '💰 Занести в кассу', callback_data: `cash_${id}` }]);
-    keyboard.push([{ text: '✏️ Редактировать', callback_data: `edit_${id}` }]);
-  }
-  if (a.status === 'completed') {
-    // Завершённые записи: удаление, изменение стоимости
-    keyboard.push([
-      { text: '🗑 Удалить запись', callback_data: `delete_${id}` },
-      { text: '💰 Изменить стоимость', callback_data: `cash_${id}` },
-    ]);
-  } else if (a.status === 'new' || a.status === 'confirmed' || a.status === 'canceled') {
-    // Активные записи: фото + отмена/удаление
-    keyboard.push([
-      { text: `📷 ${hasBefore ? 'Сменить' : 'Добавить'} исходник`, callback_data: `photo_before_${id}` },
-      { text: `📸 ${hasRef ? 'Сменить' : 'Добавить'} референс`, callback_data: `photo_ref_${id}` },
-    ]);
-    const delPhotoRow: any[] = [];
-    if (hasBefore) delPhotoRow.push({ text: '🗑 Удалить исходник', callback_data: `delphoto_before_${id}` });
-    if (hasRef) delPhotoRow.push({ text: '🗑 Удалить референс', callback_data: `delphoto_ref_${id}` });
-    if (delPhotoRow.length) keyboard.push(delPhotoRow);
-    keyboard.push([
-      { text: '❌ Отменить', callback_data: `cancel_${id}` },
-      { text: '🗑 Удалить', callback_data: `delete_${id}` },
-    ]);
-  }
-  keyboard.push([{
-    text: a.status === 'completed' ? '⬅ К завершённым' : '⬅ К журналу',
-    callback_data: a.status === 'completed' ? 'completed_list' : 'back_journal',
-  }]);
-
-  return { text, keyboard };
+  const time = formatMoscow(slotTimeValue(a.slots));
+  const summary = a.client_name + ' · ' + a.service;
+  const keyboard = a.status === 'canceled' ? [[button('Открыть журнал','journal')]] :
+    [[button('Открыть запись','journal&visit='+a.id),button('Журнал','journal')]];
+  return {
+    text: '*' + time + '*\n' + summary.replace(/([_*[\]\x60])/g, '\\$1') + '\n' + statusRu(a.status),
+    keyboard,
+    message: notice('Запись  ·  '+time, [summary,statusRu(a.status)], keyboard)
+  };
 }
-
-// Отправить сохранённые фото записи
-async function sendPhotos(chatId: string | number, id: string) {
-  const { data: photos } = await supabase.from('appointment_photos')
-    .select('kind, file_id').eq('appointment_id', id);
-  const items = photos || [];
-  if (items.length > 1) {
-    await tg('sendMediaGroup', {
-      chat_id: chatId,
-      media: items.map(p => ({
-        type: 'photo',
-        media: p.file_id,
-        caption: PHOTO_CAPTIONS[p.kind] || '',
-      })),
-    });
-    return;
-  }
-  for (const p of items) {
-    await tg('sendPhoto', {
-      chat_id: chatId,
-      photo: p.file_id,
-      caption: PHOTO_CAPTIONS[p.kind] || '',
-    });
-  }
-}
-
-function escapeMarkdown(value: unknown) {
-  return String(value ?? '').replace(/([_*[\]`])/g, '\\$1');
-}
-
-// Карточка + фото одним сообщением (используется после добавления фото)
-async function sendCardWithPhotos(chatId: string | number, id: string) {
+async function sendVisitCard(chatId: string | number, id: string) {
   const card = await buildCard(id);
-  if (!card) return;
-  const { data: photos } = await supabase.from('appointment_photos')
-    .select('kind, file_id').eq('appointment_id', id).order('kind');
-  const items = photos || [];
-  if (items.length === 0) {
-    await tg('sendMessage', { chat_id: chatId, text: card.text, parse_mode: 'Markdown', reply_markup: { inline_keyboard: card.keyboard } });
-    return;
-  }
-  if (items.length === 1) {
-    await tg('sendPhoto', { chat_id: chatId, photo: items[0].file_id, caption: card.text, parse_mode: 'Markdown', reply_markup: { inline_keyboard: card.keyboard } });
-    return;
-  }
-  const album = await tg('sendMediaGroup', {
-    chat_id: chatId,
-    media: items.map((photo, index) => ({
-      type: 'photo', media: photo.file_id,
-      caption: index === 0 ? card.text : (PHOTO_CAPTIONS[photo.kind] || ''),
-      parse_mode: 'Markdown',
-    })),
-  });
-  const firstMessageId = album?.result?.[0]?.message_id;
-  if (firstMessageId) await tg('editMessageReplyMarkup', { chat_id: chatId, message_id: firstMessageId, reply_markup: { inline_keyboard: card.keyboard } });
-}
-
-// Ближайшие записи (new + confirmed)
-async function buildJournal() {
-  const { data: apps, error } = await supabase.from('appointments')
-    .select('id, client_name, phone, service, price, status, slots!inner ( slot_time )')
-    .in('status', ['new', 'confirmed'])
-    .gte('slots.slot_time', new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }) + 'T00:00:00+03:00')
-    .order('slot_time', { foreignTable: 'slots', ascending: true })
-    .limit(10);
-
-  if (error) return { text: 'Ошибка БД: ' + error.message, keyboard: null };
-  if (!apps || apps.length === 0) return { text: '📭 Ближайших записей нет.', keyboard: null };
-
-  const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU', {
-    weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
-  });
-
-  const nearest = apps[0];
-  const card = await buildCard(nearest.id);
-  if (!card) return { text: 'Ошибка загрузки карточки', keyboard: null };
-
-  let text = `⏱ *БЛИЖАЙШАЯ ЗАПИСЬ*\n\n` + card.text;
-  
-  // Мы уберём кнопку "К журналу" из карточки, так как мы УЖЕ в журнале
-  const keyboard = card.keyboard.filter(row => !row.some(b => b.callback_data === 'back_journal'));
-
-  if (apps.length > 1) {
-    keyboard.push([{ text: '👇 ДРУГИЕ ЗАПИСИ:', callback_data: 'ignore' }]);
-    apps.slice(1).forEach((a: any) => {
-      keyboard.push([{ text: `🔍 ${fmt(slotTimeValue(a.slots))} — ${a.client_name}`, callback_data: `view_${a.id}` }]);
-    });
-  }
-  
-  keyboard.push([{ text: '📋 В главное меню', callback_data: 'all_journal' }]);
-
-  return { text, keyboard };
-}
-
-// Меню «все заказы»
-async function buildAllMenu() {
-  const { count: upcoming } = await supabase.from('appointments')
-    .select('id, slots!inner ( slot_time )', { count: 'exact', head: true })
-    .in('status', ['new', 'confirmed'])
-    .gte('slots.slot_time', new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' }) + 'T00:00:00+03:00');
-
-  const { count: done } = await supabase.from('appointments')
-    .select('id', { count: 'exact', head: true })
-    .eq('status', 'completed');
-
-  const text = `📋 *ЖУРНАЛ ЗАПИСЕЙ*\n\n🆕 Будущих записей: *${upcoming ?? 0}*\n💰 Завершённых: *${done ?? 0}*\n\n👇 Выбери раздел`;
-  const keyboard = [
-    [{ text: `📅 Ближайшие (${upcoming ?? 0})`, callback_data: 'upcoming_list' }],
-    [{ text: `💰 Завершённые (${done ?? 0})`, callback_data: 'completed_list' }],
-  ];
-  return { text, keyboard };
-}
-
-// Завершённые заказы
-async function buildCompleted() {
-  const { data: rows, error } = await supabase.from('appointments')
-    .select('id, client_name, price, completed_at')
-    .eq('status', 'completed')
-    .order('completed_at', { ascending: false })
-    .limit(20);
-
-  if (error) return { text: 'Ошибка БД: ' + error.message, keyboard: null };
-  if (!rows || rows.length === 0) return { text: '💰 Завершённых заказов нет.', keyboard: null };
-
-  let text = `💰 *ЗАВЕРШЁННЫЕ ЗАКАЗЫ (${rows.length})*\n\n👇 Нажми на заказ, чтобы открыть полностью`;
-  const keyboard = rows.map(r => [{
-    text: `🔍 ${r.completed_at ? new Date(r.completed_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }) : '—'} — ${r.client_name} — ${r.price} ₽`,
-    callback_data: `view_${r.id}`,
-  }]);
-  keyboard.push([{ text: '⬅ В общий журнал', callback_data: 'all_journal' }]);
-  return { text, keyboard };
+  await tg('sendMessage', {chat_id:chatId,...(card?.message || masterJournal())});
 }
 
 // ===== Управление слотами: сетка 14 дней =====
@@ -1536,97 +1219,6 @@ async function buildEditTimeSlots(day: string) {
   });
   keyboard.push([{ text: '⬅ Назад', callback_data: 'etb' }]);
   return { text: `📅 *${dayRu}* — свободные окошки:`, keyboard };
-}
-
-// ===== Клиент: Дни со свободными слотами =====
-async function buildClientDays() {
-  await expireHolds();
-  const now = new Date().toISOString();
-  const in14 = new Date(Date.now() + 14 * 86400000).toISOString();
-  const { data: slots } = await supabase.from('slots')
-    .select('slot_time').eq('status', 'available').gte('slot_time', now).lte('slot_time', in14).order('slot_time');
-  const days = [...new Set((slots || []).map(s =>
-    new Date(s.slot_time).toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' })
-  ))];
-  if (!days.length) return { text: '📅 К сожалению, свободных окошек на ближайшие 14 дней нет.', keyboard: [[{ text: '⬅ В главное меню', callback_data: 'cbook_start' }]] };
-  
-  const keyboard: any[] = [];
-  days.forEach((d, i) => {
-    const label = new Date(d + 'T12:00:00+03:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' });
-    if (i % 2 === 0) keyboard.push([]);
-    keyboard[keyboard.length - 1].push({ text: label, callback_data: `cbook_day_${d}` });
-  });
-  keyboard.push([{ text: '❌ Отмена', callback_data: 'cbook_start' }]);
-  return { text: '📅 *Выбери день:*', keyboard };
-}
-
-// ===== Клиент: Слоты конкретного дня =====
-async function buildClientSlots(day: string) {
-  await expireHolds();
-  const fromIso = day + 'T00:00:00+03:00';
-  const toIso = day + 'T23:59:59+03:00';
-  const { data: slots } = await supabase.from('slots')
-    .select('id, slot_time').eq('status', 'available').gte('slot_time', fromIso).lte('slot_time', toIso).order('slot_time');
-  if (!slots || !slots.length) return { text: '📅 На этот день окошки уже разобрали', keyboard: [[{ text: '⬅ К выбору дня', callback_data: 'cbook_days' }]] };
-  
-  const dayRu = new Date(day + 'T12:00:00+03:00').toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-  const keyboard: any[] = [];
-  slots.forEach((s, i) => {
-    const time = new Date(s.slot_time).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' });
-    if (i % 3 === 0) keyboard.push([]);
-    keyboard[keyboard.length - 1].push({ text: time, callback_data: `cbook_time_${s.id}` });
-  });
-  keyboard.push([{ text: '⬅ К выбору дня', callback_data: 'cbook_days' }]);
-  return { text: `📅 *${dayRu}* — выбери время:`, keyboard };
-}
-
-// ===== Клиент: Мои записи =====
-async function buildClientAppointments(chatId: string) {
-  // Активные записи
-  const { data: apps } = await supabase.from('appointments')
-    .select('id, service, price, status, slots!inner ( slot_time )')
-    .eq('chat_id', chatId)
-    .in('status', ['new', 'confirmed'])
-    .gte('slots.slot_time', new Date().toISOString())
-    .order('slots(slot_time)');
-
-  // Завершенные записи без отзыва
-  const { data: noReviewApps } = await supabase.from('ns_reviewable')
-    .select('id,service,slot_time').eq('chat_id',chatId)
-    .order('slot_time',{ascending:false}).limit(3);
-
-  if ((!apps || !apps.length) && (!noReviewApps || !noReviewApps.length)) return { text: 'У тебя пока нет активных записей. Вызови /start, чтобы записаться.', keyboard: [] };
-  
-  let text = '📋 *Твои записи:*\n\n';
-  const keyboard: any[] = [];
-  let counter = 1;
-
-  if (apps && apps.length > 0) {
-     apps.forEach((a: any) => {
-       const time = new Date(slotTimeValue(a.slots)).toLocaleString('ru-RU', {
-         weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'
-       });
-       text += `*${counter}.* ${time}\nУслуга: ${a.service}\nСтатус: ${statusRu(a.status)}\n\n`;
-       keyboard.push([{ text: `❌ Отменить №${counter}`, callback_data: `cbook_cancel_${a.id}` }]);
-       counter++;
-     });
-  }
-
-  if (noReviewApps && noReviewApps.length > 0) {
-     text += `\n⭐️ *Ждут твоей оценки:*\n\n`;
-     noReviewApps.forEach((a: any) => {
-       const time = new Date(a.slot_time).toLocaleString('ru-RU', {
-         weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'
-       });
-       text += `*${counter}.* ${time}\nУслуга: ${a.service}\n`;
-       
-       keyboard.push([reviewButton(a.id, 'Оставить отзыв №' + counter)]);
-       counter++;
-     });
-  }
-
-  keyboard.push([{ text: '⬅ В главное меню', callback_data: 'cbook_menu' }]);
-  return { text, keyboard };
 }
 
 async function deleteMessage(chatId: number | string, messageId: number) {
