@@ -1,258 +1,29 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>NailSpace Booking</title>
-    
-    <!-- Telegram WebApp SDK -->
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#0c0e14" />
+    <meta name="referrer" content="no-referrer" />
+    <title>NailSpace · онлайн-запись</title>
+    <link rel="stylesheet" href="./style.css?v=studio26" />
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    
-    <!-- Supabase SDK (UMD) -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-    
-    <link rel="stylesheet" href="style.css?v=booking-2">
-</head>
-<body>
-    <div id="app" class="app-container">
-        <div class="app-status" id="appStatus" role="status" aria-live="polite" hidden></div>
-        <!-- Общая шапка (профиль) -->
-        <header class="master-header" id="mainHeader">
-            <img src="../logo_app.png" alt="NailSpace Logo" class="master-logo">
-            <h1 class="master-name">nail space</h1>
-            
-            <div class="master-socials">
-                <a href="https://t.me/n_s_les" target="_blank" class="social-btn">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M22 2L11 13M22 2L15 22L11 13M22 2L2 9L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </a>
-                <a href="tel:+79990000000" class="social-btn" id="phoneBtn">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M22 16.92V21A2 2 0 0 1 19.91 23C15.7 22.5 11.77 20.67 8.5 17.81C5.46 15.11 3.2 11.45 2.15 7.37A2 2 0 0 1 4.12 5H8.28A2 2 0 0 1 10.22 6.72L10.9 9.87A2 2 0 0 1 10.33 12L8.21 14.12C9.64 16.63 11.63 18.63 14.15 20L16.27 17.88A2 2 0 0 1 18.42 17.31L21.57 17.98A2 2 0 0 1 22 16.92Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </a>
-            </div>
-            
-            <button type="button" class="master-rating" id="masterRating" onclick="app.openReviews()">
-                <span class="rating-star" aria-hidden="true">★</span>
-                <span class="rating-val" id="ratingAverage"></span>
-                <span class="rating-count" id="ratingCount">Отзывы</span>
-                <span aria-hidden="true">›</span>
-            </button>
-            
-            <p class="master-desc">
-                Всем привет, я начинающий мастер маникюра, принимаю на дому, готова вам доставить комфортную атмосферу и красивые новые ноготочки
-            </p>
-        </header>
-
-        <!-- Экран 1: Услуги -->
-        <section id="screen-services" class="screen active">
-            <div class="portfolio-carousel" id="portfolioGallery">
-                <!-- Фото -->
-            </div>
-            
-            <div class="services-container">
-                <div class="services-header">
-                    <h2>Маникюр</h2>
-                    <div class="services-count"><span id="servicesCount">3</span></div>
-                </div>
-                <div class="services-list" id="servicesList">
-                    <!-- Услуги -->
-                </div>
-            </div>
-        </section>
-
-        <!-- Экран 2: Календарь и Слоты -->
-        <section id="screen-calendar" class="screen">
-            <div class="screen-header">
-                <button class="back-btn" onclick="app.leaveCalendar()">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
-                </button>
-                <h2>Дата и время</h2>
-            </div>
-            
-            <div class="calendar-container">
-                <div class="calendar-header">
-                    <div class="calendar-month-year" id="calendarMonthYear">Август 2026</div>
-                    <div class="calendar-nav">
-                        <button id="prevMonth">&lt;</button>
-                        <button id="nextMonth">&gt;</button>
-                    </div>
-                </div>
-                <div class="calendar-weekdays">
-                    <span>пн</span><span>вт</span><span>ср</span><span>чт</span><span>пт</span><span>сб</span><span>вс</span>
-                </div>
-                <div class="calendar-grid" id="calendarGrid"></div>
-            </div>
-            
-            <div class="slots-container" id="slotsContainer">
-                <h3>ДЕНЬ</h3>
-                <div class="slots-grid" id="slotsGrid"></div>
-                <div class="no-slots-msg" id="noSlotsMsg" style="display: none;">
-                    <p>Все окошки разобрали. Зайдите позже.</p>
-                    <button class="btn-secondary" onclick="Telegram.WebApp.openTelegramLink('https://t.me/n_s_les')">Написать мастеру</button>
-                </div>
-            </div>
-        </section>
-
-        <!-- Экран 3: Фото -->
-        <section id="screen-details" class="screen">
-            <div class="screen-header">
-                <button class="back-btn" onclick="app.showScreen('calendar')">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
-                </button>
-                <h2>Детали записи</h2>
-            </div>
-            
-            <div class="details-section">
-                <label>Для мастера</label>
-                <textarea id="bookingComment" maxlength="1000" placeholder="Например: хочу аккуратный градиент, без резких линий"></textarea>
-            </div>
-            
-            <div class="details-section">
-                <div class="photos-header">
-                    <label>Фото для мастера (референсы, мудборды)</label>
-                    <span class="photos-limit">до 3</span>
-                </div>
-                <div class="photos-grid" id="photosGrid">
-                    <label class="photo-upload-btn">
-                        <input type="file" accept="image/*" id="photoInput" multiple>
-                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>
-                    </label>
-                </div>
-            </div>
-        </section>
-
-        <section id="screen-payment" class="screen">
-            <div class="screen-header">
-                <button type="button" class="back-btn" onclick="app.openMyBookings()" aria-label="К моим записям">‹</button>
-                <h2 id="paymentTitle">Предоплата</h2>
-            </div>
-            <div class="flow-card">
-                <h3 id="paymentService"></h3>
-                <p id="paymentTime"></p>
-                <p id="paymentStatus" role="status"></p>
-                <div id="paymentDetails">
-                    <div class="payment-transfer">
-                        <div class="payment-bank-row">
-                            <img id="paymentBankLogo" class="payment-bank-logo" src="alfa-bank.svg" alt="" hidden width="36" height="36">
-                            <div class="payment-bank-name">
-                                <strong id="paymentBank"></strong>
-                                <span>Перевод по телефону</span>
-                            </div>
-                            <div class="payment-total" id="paymentAmount"></div>
-                        </div>
-                        <div class="payment-copy">
-                            <input id="paymentNumber" aria-label="Телефон для перевода" readonly>
-                            <button type="button" class="btn-secondary" onclick="app.copyPayment()">Скопировать</button>
-                        </div>
-                        <p id="paymentRecipient" class="flow-note" hidden></p>
-                    </div>
-                    <p class="flow-note">Переведите указанную сумму и нажмите «Я перевела».</p>
-                    <p class="flow-note" id="paymentCopyStatus" role="status"></p>
-                    <button type="button" class="btn-primary flow-wide" id="paymentSend" onclick="app.submitPayment()">Я перевела</button>
-                </div>
-                <button type="button" class="btn-secondary flow-wide" id="paymentCancel" onclick="app.cancelCurrentPayment()">Отменить и освободить время</button>
-            </div>
-        </section>
-
-        <section id="screen-reviews" class="screen">
-            <div class="screen-header">
-                <button type="button" class="back-btn" onclick="app.closeReviews()" aria-label="Назад к профилю">‹</button>
-                <h2>Отзывы</h2>
-            </div>
-            <div class="review-summary">
-                <span id="reviewsSummary"></span>
-                <button type="button" class="btn-secondary" onclick="app.openMyBookings()">Оставить отзыв</button>
-            </div>
-            <div class="review-filters">
-                <label>Оценка<select id="reviewRatingFilter" onchange="app.loadReviews()"><option value="">Все</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
-                <label>Услуга<select id="reviewServiceFilter" onchange="app.loadReviews()"><option value="">Все</option></select></label>
-                <label>Порядок<select id="reviewSort" onchange="app.loadReviews()"><option value="newest">Сначала новые</option><option value="highest">Выше оценка</option><option value="lowest">Ниже оценка</option></select></label>
-            </div>
-            <div id="reviewsList" class="review-list" aria-live="polite"></div>
-            <button type="button" class="btn-secondary flow-wide" id="moreReviews" onclick="app.loadReviews(true)" hidden>Показать ещё</button>
-        </section>
-
-        <section id="screen-write-review" class="screen">
-            <div class="screen-header">
-                <button type="button" class="back-btn" onclick="app.openMyBookings()" aria-label="К моим записям">‹</button>
-                <h2>Оставить отзыв</h2>
-            </div>
-            <form class="flow-card" id="reviewForm">
-                <h3 id="reviewService"></h3>
-                <p id="reviewTime"></p>
-                <fieldset class="review-stars">
-                    <legend>Оценка за визит</legend>
-                    <label><input type="radio" name="rating" value="1" required><span>1 ★</span></label>
-                    <label><input type="radio" name="rating" value="2"><span>2 ★</span></label>
-                    <label><input type="radio" name="rating" value="3"><span>3 ★</span></label>
-                    <label><input type="radio" name="rating" value="4"><span>4 ★</span></label>
-                    <label><input type="radio" name="rating" value="5"><span>5 ★</span></label>
-                </fieldset>
-                <label for="reviewText">Отзыв</label>
-                <textarea name="text" id="reviewText" maxlength="1200" placeholder="Расскажите, как прошёл визит"></textarea>
-                <p class="flow-note">Оценка и текст появятся в профиле студии без вашего имени.</p>
-                <button type="submit" class="btn-primary flow-wide">Опубликовать отзыв</button>
-                <p id="reviewFormStatus" role="status"></p>
-            </form>
-        </section>
-
-        <!-- Экран 5: Мои Записи -->
-        <section id="screen-my-bookings" class="screen">
-            <div style="display: flex; flex-direction: column; align-items: center; padding: 16px 0;">
-                <h2 style="margin-bottom:12px;">Мои записи</h2>
-                <a href="https://t.me/n_s_les" target="_blank" class="btn-contact">Написать мастеру</a>
-            </div>
-            
-            <div class="my-bookings-list" id="myBookingsList">
-                <p class="slots-loading">Загрузка...</p>
-            </div>
-        </section>
-
-        <section id="screen-master" class="screen">
-            <div class="master-toolbar"><button class="master-burger" id="masterBurger" type="button" aria-label="Открыть меню" aria-expanded="false" onclick="var d=document.getElementById('masterDrawer');d.hidden=!d.hidden;this.setAttribute('aria-expanded',String(!d.hidden));this.setAttribute('aria-label',d.hidden?'Открыть меню':'Закрыть меню');return false;">☰</button><h2 id="masterTitle">Кабинет мастера — записи</h2></div>
-            <div class="master-drawer" id="masterDrawer" hidden>
-                <button data-master-section="upcoming" onclick="app.showMasterSection('upcoming')">Ближайшая запись</button>
-                <button data-master-section="bookings" onclick="app.showMasterSection('bookings')">Все записи</button>
-                <button data-master-section="payments" onclick="app.showMasterSection('payments')">Предоплаты</button>
-                <button data-master-section="cash" onclick="app.showMasterSection('cash')">Касса</button>
-                <button data-master-section="slots" onclick="app.showMasterSection('slots')">Свободные окна</button>
-                <button data-master-section="profile" onclick="app.showMasterSection('profile')">Профиль</button>
-            </div>
-            <div id="masterOverview"></div>
-            <div class="master-panel" id="masterPanel">
-                <p class="slots-loading">Проверяю доступ…</p>
-            </div>
-        </section>
-
-        <div class="master-modal" id="masterModal" hidden>
-            <div class="master-modal-card">
-                <button class="master-modal-close" onclick="app.closeMasterDetail()">×</button>
-                <div id="masterDetailContent"></div>
-            </div>
+    <script defer src="./vendor/lucide.min.js"></script>
+    <script defer src="./vendor/html-to-image.js"></script>
+    <script defer src="./app.js?v=studio26"></script>
+  </head>
+  <body>
+    <div id="ns-demo" lang="ru">
+      <div id="ns-switch" aria-label="Предпросмотр"></div>
+      <div id="ns-app" aria-label="NailSpace">
+        <div id="ns-content">
+          <div class="loading" role="status" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>
         </div>
-
-        <!-- Липкий Footer для бронирования -->
-        <div class="sticky-footer" id="stickyFooter" style="display:none;">
-            <div class="footer-info">
-                <div class="footer-total">итого</div>
-                <div class="footer-price-dur">
-                    <span class="price" id="footerPrice">0 ₽</span>
-                    <span class="duration" id="footerDuration">0 ч</span>
-                </div>
-            </div>
-            <button class="btn-primary footer-btn" id="footerActionBtn">
-                Продолжить →
-            </button>
-        </div>
+        <div id="ns-total"></div>
+        <div id="ns-tip" role="status"></div>
+        <nav aria-label="Разделы"></nav>
+        <div id="ns-layer"></div>
+      </div>
     </div>
-    <script src="app.js?v=booking-3"></script>
-</body>
+  </body>
 </html>

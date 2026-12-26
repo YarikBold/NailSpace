@@ -1,3 +1,4 @@
+import { prefs, push, setting, windowData } from './common.ts'
 import { BOT_TOKEN, MASTER_CHAT_ID, SUPABASE_URL, corsHeaders, json, supabase, tg, validateInitData } from './telegram.ts';
 
 const address = Deno.env.get('NAILSPACE_ADDRESS')?.trim();
@@ -49,14 +50,28 @@ export async function reserveBooking(input: {
   service: string; comment?: string; price: number;
 }) {
   await expireHolds();
-  const payment = input.chatId ? paymentSettings() : null;
+  const payment = input.chatId ? (await setting('payment'))||paymentSettings() : null;
   if (input.chatId && !payment) throw new Error('Предоплата пока недоступна. Напишите мастеру.');
+  const { data: slot, error: slotError } = await supabase.from('slots').select('hot').eq('id', input.slotId).maybeSingle();
+  if (slotError) throw slotError;
+  if (!slot || slot.hot) return null;
+  if (input.chatId) {
+    const { data: client, error: clientError } = await supabase.from('ns_clients').select('profile').eq('id', input.chatId).maybeSingle();
+    if (clientError) throw clientError;
+    if (client?.profile?.tag === 4) return null;
+  }
   const { data, error } = await supabase.rpc('nailspace_reserve', {
     p_slot_id: input.slotId, p_chat_id: input.chatId ?? null, p_name: input.name, p_phone: input.phone,
     p_contact: input.contact ?? null, p_service: input.service, p_comment: input.comment || null,
     p_price: input.price, p_prepayment: payment?.amount ?? null, p_hold_minutes: holdMinutes,
   });
+  if (error?.message.includes('NS_CONFLICT')) return null;
   if (error) throw error;
+  if (data?.id && payment) {
+    const { error: saveError } = await supabase.from('appointments').update({ ns_payment: payment }).eq('id', data.id);
+    if (saveError) console.error('Payment snapshot unavailable', saveError.code);
+    data.ns_payment = payment;
+  }
   return data?.id ? data : null;
 }
 
@@ -68,7 +83,7 @@ function richTable(rows: string[][]) {
 }
 
 export async function sendPaymentMessage(chatId: string, booking: any) {
-  const config = paymentSettings();
+  const config = booking.ns_payment||await setting('payment')||paymentSettings();
   if (!config || booking.status === 'payment_review') {
     await tg('sendMessage', { chat_id: chatId, text: config
       ? 'Мастер уже проверяет предоплату. Подтверждение придёт сюда.'
@@ -104,7 +119,7 @@ type ReminderAppointment = {
   slots: { slot_time: string } | { slot_time: string }[];
 };
 
-export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomorrow' | 'hour') {
+export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomorrow' | 'hour', minutes=60) {
   const time = `${formatMoscow(slotTime(row))} (МСК)`;
   const visitAddress = row.status === 'confirmed' ? address : undefined;
   const visitLocation = visitAddress ? location : null;
@@ -112,7 +127,7 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   if (visitAddress) rows.push(['Адрес', visitAddress], ...entryDetails);
 
   const tomorrow = timing === 'tomorrow';
-  const title = tomorrow ? '💅 Завтра у тебя запись на маникюр' : '🔔 Через час у тебя запись на маникюр';
+  const title = tomorrow ? '💅 Завтра у тебя запись на маникюр' : '🔔 До визита осталось '+minutes+' мин';
   const note = tomorrow ? 'Подтверди, пожалуйста, что придёшь.' : 'Ждём тебя!';
   const keyboard: { text: string; callback_data?: string; url?: string }[][] = [];
   if (tomorrow) keyboard.push([{ text: '✅ Я приду', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
@@ -149,6 +164,7 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
 
 async function notifyPayment(booking: any) {
   if (booking.payment_notified_at) return;
+  if((await prefs(MASTER_CHAT_ID)).on?.[1]===false)return;
   const claimedAt = new Date().toISOString();
   const { data: claim, error } = await supabase.from('appointments').update({ payment_notified_at: claimedAt })
     .eq('id', booking.id).eq('status', 'payment_review').is('payment_notified_at', null).select('id').maybeSingle();
@@ -200,10 +216,22 @@ export async function approvePayment(id: string) {
   if (!uuid.test(id)) return false;
   const { data, error } = await supabase.rpc('nailspace_payment', { p_id: id, p_chat_id: null });
   if (error) throw error;
-  if (!data?.id) return false;
+  if (!data?.id) {
+    // Historical transfers remain actionable for the master even after the slot has passed.
+    const { data: old, error: lookup } = await supabase.from('appointments')
+      .select('slot_id,slots!inner(slot_time)').eq('id', id).eq('status', 'payment_review')
+      .lte('slots.slot_time', new Date().toISOString()).maybeSingle();
+    if (lookup) throw lookup;
+    if (!old) return false;
+    const { data: accepted, error: save } = await supabase.from('appointments')
+      .update({status: 'confirmed', payment_confirmed_at: new Date().toISOString()})
+      .eq('id', id).eq('slot_id', old.slot_id).eq('status', 'payment_review').select('id').maybeSingle();
+    if (save) throw save;
+    return !!accepted;
+  }
   const slot = await supabase.from('slots').select('slot_time').eq('id', data.slot_id).single();
   const time = slot.data ? ` на ${formatMoscow(slot.data.slot_time)} (МСК)` : '';
-  await tg('sendMessage', { chat_id: data.chat_id, text: `✅ Предоплата подтверждена. Ты записана${time}! До встречи 💅` });
+  await push(data.chat_id,1,'✓ Предоплата подтверждена',`Ты записана${time}! До встречи 💅`,'my_bookings');
   if (data.phone !== 'Telegram') {
     await supabase.from('bot_pending_photo').upsert({ chat_id: data.chat_id, appointment_id: data.id, kind: 'before' });
     await tg('sendMessage', {
@@ -248,6 +276,8 @@ export async function remindTomorrow() {
     .gte('slots.slot_time', tomorrow + 'T00:00:00+03:00').lte('slots.slot_time', inOneDay.toISOString());
   if (error) throw error;
   for (const row of data) {
+    const p=await prefs(row.chat_id)
+    if(p.on?.[3]===false||p.lead===1440||(p.quiet&&[22,23,0,1,2,3,4,5,6,7,8].includes((now.getUTCHours()+3)%24)))continue
     const claimedAt = new Date().toISOString();
     const { data: claim, error: claimError } = await supabase.from('appointments').update({ day_reminder_sent_at: claimedAt })
       .eq('id', row.id).eq('slot_id', row.slot_id).eq('status', 'confirmed').is('day_reminder_sent_at', null).select('id').maybeSingle();
@@ -282,6 +312,7 @@ export async function confirmAttendance(id: string, chatId: string, version: str
 }
 
 export async function requestReview(id: string, chatId: string) {
+  if((await prefs(chatId)).on?.[5]===false)return false;
   const result = await tg('sendMessage', {
     chat_id: chatId,
     text: '💅 Как прошёл визит? Поставь оценку от 1 до 5. По желанию добавь текст или фото в публичный отзыв.',
@@ -351,10 +382,8 @@ export async function bookingApi(update: any) {
   }
   if (action === 'available_slots') {
     await expireHolds();
-    const { data, error } = await supabase.from('slots').select('id, slot_time')
-      .eq('status', 'available').gt('slot_time', new Date().toISOString()).order('slot_time');
-    if (error) throw error;
-    return json({ slots: data });
+    const {slots}=await windowData()
+    return json({slots:slots.filter((w:any)=>w.free&&!w.hot).map(({id,slot_time}:any)=>({id,slot_time}))})
   }
   if (action === 'website_booking') {
     const name = clean(update.name, 120);
@@ -380,7 +409,7 @@ export async function bookingApi(update: any) {
   if (!user) return json({ error: 'Откройте приложение в Telegram или запустите его заново.' }, 401);
   const chatId = String(user.id);
   if (action === 'client_booking') {
-    if (!paymentSettings()) return json({ error: 'Предоплата пока недоступна. Напишите мастеру.' }, 503);
+    if (!(await setting('payment') || paymentSettings())) return json({ error: 'Предоплата пока недоступна. Напишите мастеру.' }, 503);
     if (!uuid.test(update.slotId || '') || !uuid.test(update.serviceId || '')) return json({ error: 'Выберите услугу и время.' }, 400);
     const { data: service, error } = await supabase.from('services').select('name, price_min')
       .eq('id', update.serviceId).eq('is_active', true).maybeSingle();
@@ -396,13 +425,13 @@ export async function bookingApi(update: any) {
     });
     if (!booking) return slotUnavailable();
     return json({ booking: { id: booking.id, status: booking.status, service: booking.service,
-      payment_expires_at: booking.payment_expires_at, prepayment_amount: booking.prepayment_amount }, payment: paymentSettings() });
+      payment_expires_at: booking.payment_expires_at, prepayment_amount: booking.prepayment_amount }, payment: booking.ns_payment });
   }
   if (action === 'client_bookings') {
     await expireHolds();
     const now = new Date();
     const reviewBefore = new Date(now.getTime() - 3 * 3_600_000).toISOString();
-    const fields = 'id, service, price, status, prepayment_amount, payment_expires_at, payment_submitted_at, slots!inner(slot_time)';
+    const fields = 'id, service, price, status, prepayment_amount, payment_expires_at, payment_submitted_at, ns_payment, slots!inner(slot_time)';
     const [active, past] = await Promise.all([
       supabase.from('appointments').select(fields).eq('chat_id', chatId).in('status', activeStates)
         .gt('slots.slot_time', now.toISOString()).order('slots(slot_time)').limit(50),
@@ -413,10 +442,11 @@ export async function bookingApi(update: any) {
     ]);
     if (active.error || past.error) throw active.error || past.error;
     return json({
-      bookings: active.data.map(row => ({ ...row, slotTime: slotTime(row) })),
+      bookings: active.data.map(({ ns_payment, ...row }) => ({ ...row, slotTime: slotTime(row) })),
       reviewable: past.data.filter(row => row.status === 'completed' || slotTime(row) <= reviewBefore)
         .map(row => ({ id: row.id, service: row.service, slotTime: slotTime(row), rating: row.review_rating, text: row.review_text })),
-      payment: active.data.some(row => row.status === 'awaiting_payment') ? paymentSettings() : null,
+      payment: active.data.some(row => row.status === 'awaiting_payment') ?
+        (active.data.find(row => row.status === 'awaiting_payment')?.ns_payment || await setting('payment') || paymentSettings()) : null,
     });
   }
   const id = update.appointmentId;

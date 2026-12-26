@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
 
 // Все значения — из секретов (supabase secrets set ...)
 const BOT_TOKEN = Deno.env.get('TELEGRAM_BOT_TOKEN')!;

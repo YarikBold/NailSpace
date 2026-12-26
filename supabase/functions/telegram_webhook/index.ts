@@ -1,3 +1,6 @@
+import { channelJob, connect } from './channel.ts';
+import { studio } from './studio.ts';
+import { button, local, prefs, push, result, setting } from './common.ts';
 import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
@@ -41,6 +44,9 @@ Deno.serve(async (req) => {
     }
     try {
       const scheduled = await Promise.allSettled([expireHolds(), remindTomorrow(), retryPaymentNotices()]);
+      if (Deno.env.get('NAILSPACE_CHANNEL_SYNC') === 'true') {
+        await channelJob().catch(() => console.error('Channel refresh failed'));
+      }
       for (const result of scheduled) if (result.status === 'rejected') console.error('Scheduled booking task failed', result.reason);
       // --- 1. Утренний дайджест: полный список записей на сегодня (в 09:xx по МСК, один раз) ---
       const mskNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Moscow' }));
@@ -88,28 +94,39 @@ Deno.serve(async (req) => {
 
       // --- 2. Ближайшие записи в течение часа: полные данные + фото ---
       const nowIso = new Date().toISOString();
-      const in60Iso = new Date(Date.now() + 60 * 60000).toISOString();
+      const in60Iso = new Date(Date.now() + 1440 * 60000).toISOString();
       const { data: nearestList } = await supabase.from('appointments')
-        .select('id, client_name, phone, contact, service, comment, price, status, chat_id, slots!inner ( slot_time )')
+        .select('id, slot_id, client_name, phone, contact, service, comment, price, status, chat_id, reminder_sent, ns_master_reminded, slots!inner ( slot_time )')
         .in('status', ['new', 'confirmed'])
-        .eq('reminder_sent', false)
+        .or('reminder_sent.eq.false,ns_master_reminded.eq.false')
         .gte('slots.slot_time', nowIso)
         .lte('slots.slot_time', in60Iso)
         .order('slot_time', { foreignTable: 'slots', ascending: true });
 
       if (nearestList) {
+        const ownerPrefs=await prefs(MASTER_CHAT_ID);
         for (const nearest of nearestList) {
+          const eta=(Date.parse(slotTimeValue(nearest.slots))-Date.now())/60000;
+          const quiet=mskHour<9||mskHour>=22;
+          if (!nearest.ns_master_reminded && eta<=(ownerPrefs.lead||60) && ownerPrefs.on?.[3]!==false && !(ownerPrefs.quiet && quiet)) {
+            const claim=await result(supabase.from('appointments').update({ns_master_reminded:true}).eq('id',nearest.id)
+              .eq('slot_id',nearest.slot_id).eq('ns_master_reminded',false).in('status',['new','confirmed']).select('id'));
+            if(claim.length)await sendCardWithPhotos(MASTER_CHAT_ID,nearest.id);
+          }
+          if(!nearest.chat_id||nearest.reminder_sent)continue;
+          const options=await prefs(nearest.chat_id);
+          if(eta>(options.lead||60)||options.on?.[3]===false||(options.quiet&&quiet))continue;
           const { data: claimedReminder } = await supabase
             .from('appointments')
             .update({ reminder_sent: true })
             .eq('id', nearest.id)
+            .eq('slot_id',nearest.slot_id).in('status',['new','confirmed'])
             .eq('reminder_sent', false)
             .select('id');
           if (!claimedReminder || claimedReminder.length === 0) continue;
 
-          // Карточка и фотографии отправляются одним альбомом.
-          await sendCardWithPhotos(MASTER_CHAT_ID, nearest.id);
-          if (nearest.chat_id) await sendVisitReminder(nearest, 'hour');
+          if(!await sendVisitReminder(nearest,'hour',Math.ceil(eta)))await supabase.from('appointments')
+            .update({reminder_sent:false}).eq('id',nearest.id).eq('slot_id',nearest.slot_id);
         }
       }
 
@@ -194,6 +211,7 @@ Deno.serve(async (req) => {
       const update = await req.json();
       if (!update || typeof update !== 'object') return json({ error: 'Invalid request' }, 400);
       if (update.action) {
+        if(update.action==='studio')return await studio(update);
         const bookingResponse = await bookingApi(update);
         if (bookingResponse) return bookingResponse;
       } else if (!sameSecret(WEBHOOK_SECRET, req.headers.get('x-telegram-bot-api-secret-token'))) {
@@ -361,6 +379,12 @@ Deno.serve(async (req) => {
         return changed ? json({ success: true }) : json({ error: 'Запись уже обработана или действие недоступно.' }, 409);
       }
       if (update.action) return json({ error: 'Unknown action' }, 400);
+      if (String(update.message?.chat?.id) === MASTER_CHAT_ID && update.message?.forward_origin?.type === 'channel' && update.message?.caption==='/connect') {
+        const channel=update.message.forward_origin.chat;
+        const outcome=await connect(String(channel.id)).then(()=> 'Канал «'+channel.title+'» подключён.').catch(()=> 'Не удалось подключить канал. Проверьте права бота.');
+        await tg('sendMessage',{chat_id:MASTER_CHAT_ID,text:outcome});
+        return json({success:true});
+      }
 
       // ---- Фото от мастера (когда функция ждёт фото) ----
       if (update.message?.photo) {
@@ -419,6 +443,16 @@ Deno.serve(async (req) => {
         const chatId = String(update.message.chat.id);
         const isMaster = chatId === String(MASTER_CHAT_ID);
         const cmd = update.message.text.trim().toLowerCase().split('@')[0];
+        const start=update.message.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/i);
+        const invite=start?.[1]?.match(/^ref_([0-9a-f-]{36})$/);
+        if (!isMaster && invite && update.message.chat.type==='private'){
+          const valid=await result(supabase.rpc('ns_invite',{p_id:chatId,p_code:invite[1]}));
+          await tg('sendMessage',{chat_id:chatId,text:valid?'🎁 Приглашение принято! Подтверди свой номер до первого визита. После оплаты мастер проверит бонус.':'Приглашение недоступно для этого аккаунта. Записаться можно в обычном порядке.'});
+        }
+        if (!isMaster && update.message.chat.type==='private' && (cmd==='/phone'||start?.[1]==='phone'||invite)){
+          await tg('sendMessage',{chat_id:chatId,text:'Телефон нужен для проверки приглашений. Поделись только своим контактом.',reply_markup:{keyboard:[[{text:'Подтвердить мой номер',request_contact:true}]],one_time_keyboard:true,resize_keyboard:true}});
+          return json({success:true});
+        }
 
         if (!isMaster) {
            try {
@@ -452,11 +486,12 @@ Deno.serve(async (req) => {
                const hasPast = pastApps && pastApps.length > 0;
                const kb: any[] = [
                  [{ text: '📅 Записаться', web_app: { url: 'https://yarikbold.github.io/NailSpace/miniapp/' } }],
-                 [{ text: '📋 Мои записи', web_app: { url: 'https://yarikbold.github.io/NailSpace/miniapp/?screen=my_bookings' } }]
+                 [button('Мои записи','my_bookings'),button('Моя карта','rewards')],
+                 [button('Уведомления','alerts')]
                ];
                await tg('sendMessage', {
                  chat_id: chatId,
-                 text: '👋 Привет! Я бот NailSpace.\nЗдесь ты можешь записаться на маникюр или посмотреть свои активные записи.',
+                 parse_mode:'HTML',text: '<b>✦ NailSpace · онлайн-запись</b>\n\n'+(hasPast?'Рады видеть тебя снова!':'Добро пожаловать!')+' Выбери услугу или понравившийся дизайн.\n\n<blockquote>Время визита, статус предоплаты и напоминания будут здесь.</blockquote>',
                  reply_markup: { inline_keyboard: kb },
                });
              }
@@ -507,16 +542,11 @@ Deno.serve(async (req) => {
           return json({ success: true });
         }
 
-        if (cmd === '/start' || cmd === '/help') {
+        if (start || cmd === '/help') {
           await tg('sendMessage', {
             chat_id: chatId,
-            text: '👋 Бот NailSpace\n\n📋 /journal — ближайшие записи\n📋 /journal_all — все заказы\n' +
-                  '💳 /payments — предоплаты на проверке\n📅 /slots — управление окошками\n⚡ /slots_week — добавить на неделю\n' +
-                  '💰 /cashbox_day · /cashbox_week · /cashbox_month · /cashbox_all',
-            reply_markup: { inline_keyboard: [[{
-              text: '👑 Кабинет мастера',
-              web_app: { url: 'https://yarikbold.github.io/NailSpace/miniapp/?screen=master' },
-            }]] },
+            parse_mode:'HTML',text:'<b>✦ NailSpace · кабинет мастера</b>\n\n<blockquote>/journal · ближайшие визиты\n/payments · переводы на проверке\n/slots · свободное время\n/cashbox_day · касса за день</blockquote>',
+            reply_markup:{inline_keyboard:[[button('Открыть кабинет','master')],[button('График','calendar'),button('Предоплаты','deposits')],[button('Касса','cash'),button('Канал','channel')],[button('Настроить уведомления','alerts')]]},
           });
           return json({ success: true });
         }
@@ -615,6 +645,14 @@ Deno.serve(async (req) => {
         const chatId = String(update.message.chat.id);
         const contact = update.message.contact;
         const phone = contact.phone_number;
+        if(String(contact.user_id)===chatId&&update.message.chat.type==='private'){
+          const digits=String(phone).replace(/\D/g,'').slice(-10);
+          if(digits.length===10){
+            const {error}=await supabase.from('ns_clients').upsert({id:chatId,phone:digits});
+            await tg('sendMessage',{chat_id:chatId,text:error?'Номер уже используется или не прошёл проверку. Напиши мастеру.':'✓ Телефон подтверждён',reply_markup:{remove_keyboard:true}});
+            if(!error)await tg('sendMessage',{chat_id:chatId,text:'NailSpace · онлайн-запись',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book')]]}});
+          }
+        }
 
         const { data: pendBook } = await supabase.from('bot_pending_booking').select('*').eq('chat_id', chatId).maybeSingle();
         if (pendBook?.step === 'phone' && String(contact.user_id) === chatId) {
@@ -851,20 +889,23 @@ Deno.serve(async (req) => {
           return json({ success: true });
         }
         if (cb.data.startsWith('st_')) {
-          const [, day, timeStr] = cb.data.split('_');
+          const [, day, timeStr,desired] = cb.data.split('_');
           const slotTime = `${day}T${timeStr}:00+03:00`;
+          if(Date.parse(slotTime)<=Date.now()||!['open','close'].includes(desired)){
+            await answerCallbackQuery(cb.id,'Откройте свежий график через /slots');return json({success:true});
+          }
           const { data: ex } = await supabase.from('slots').select('id, status').eq('slot_time', slotTime).maybeSingle();
           if (ex) {
             if (ex.status === 'booked') {
               await answerCallbackQuery(cb.id, '🔒 Окошко занято — нельзя убрать');
             } else {
-              const { data: removed } = await supabase.from('slots').delete().eq('id', ex.id).neq('status', 'booked').select('id').maybeSingle();
+              const { data: removed } = await supabase.from('slots').update({status:desired==='open'?'available':'closed'}).eq('id', ex.id).neq('status', 'booked').select('id').maybeSingle();
               if (!removed) { await answerCallbackQuery(cb.id, 'Окошко уже занято'); return json({ success: true }); }
-              await answerCallbackQuery(cb.id, `🗑 ${timeStr} удалено`);
+              await answerCallbackQuery(cb.id,timeStr+(desired==='open'?' открыто':' закрыто'));
             }
           } else {
-            await supabase.from('slots').insert({ slot_time: slotTime, status: 'available' });
-            await answerCallbackQuery(cb.id, `✅ ${timeStr} добавлено`);
+            if(desired==='open')await result(supabase.from('slots').insert({ slot_time: slotTime, status: 'available' }));
+            await answerCallbackQuery(cb.id,timeStr+(desired==='open'?' открыто':' закрыто'));
           }
           const h = await buildSlotHours(day);
           await editMessageText(chatId, messageId, h.text, h.keyboard);
@@ -1125,7 +1166,7 @@ Deno.serve(async (req) => {
 
 async function finishChatBooking(chatId: string, pending: { slot_id: string; service_idx: number; client_name: string }, phone: string, username?: string) {
   const service = SERVICES[pending.service_idx];
-  if (!service || !paymentSettings()) {
+  if (!service || !(await setting('payment') || paymentSettings())) {
     await tg('sendMessage', { chat_id: chatId, text: 'Предоплата временно недоступна. Напиши мастеру.', reply_markup: { remove_keyboard: true } });
     return;
   }
@@ -1428,14 +1469,15 @@ async function buildSlotHours(day: string) {
     existing.set(timeStr, s);
   });
   const keyboard: any[] = [];
-  SLOT_TIMES.forEach((timeStr, i) => {
+  [...new Set([...SLOT_TIMES,...existing.keys()])].sort().filter(t=>Date.parse(day+'T'+t+':00+03:00')>Date.now()).slice(0,93).forEach((timeStr, i) => {
     const slot = existing.get(timeStr);
     let label = timeStr;
     if (slot?.status === 'booked') label += ' 🔒';
     else if (slot?.status === 'available') label += ' ✅';
     if (i % 3 === 0) keyboard.push([]);
-    keyboard[keyboard.length - 1].push({ text: label, callback_data: `st_${day}_${timeStr}` });
+    keyboard[keyboard.length - 1].push({ text: label, callback_data: `st_${day}_${timeStr}_${slot?.status==='available'?'close':'open'}` });
   });
+  keyboard.push([button('Полный график и своё время','calendar')]);
   keyboard.push([{ text: '⬅ К дням', callback_data: 'sb' }]);
   const dayRu = new Date(day + 'T12:00:00+03:00').toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
   return { text: `📅 *${dayRu}*\n✅ свободно · 🔒 занято\nНажми на время, чтобы добавить/убрать:`, keyboard };
