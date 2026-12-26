@@ -1,3 +1,4 @@
+import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
 import { button, local, prefs, push, result, setting } from './common.ts';
@@ -39,7 +40,7 @@ Deno.serve(async (req) => {
 
   // ================= КРОН (каждые 30 мин) =================
   if (req.method === 'GET' && url.searchParams.has('check_reminders')) {
-    if (CRON_SECRET && !sameSecret(CRON_SECRET, req.headers.get('x-cron-secret'))) {
+    if (!sameSecret(CRON_SECRET, req.headers.get('x-cron-secret'))) {
       return json({ error: 'Unauthorized' }, 401);
     }
     try {
@@ -139,6 +140,7 @@ Deno.serve(async (req) => {
         .order('slots(slot_time)', { ascending: false }).limit(25);
       for (const app of forReview || []) await sendReviewRequest(app.id, app.chat_id);
 
+      await deliver().catch(() => console.error('Broadcast worker failed'));
       return json({ success: true });
     } catch (err: any) {
       return json({ error: err.message }, 500);
@@ -445,6 +447,9 @@ Deno.serve(async (req) => {
         const cmd = update.message.text.trim().toLowerCase().split('@')[0];
         const start=update.message.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/i);
         const invite=start?.[1]?.match(/^ref_([0-9a-f-]{36})$/);
+        if (start && !isMaster && update.message.chat.type === 'private') {
+          await supabase.from('ns_clients').upsert({id:chatId}, {onConflict:'id', ignoreDuplicates:true});
+        }
         if (!isMaster && invite && update.message.chat.type==='private'){
           const valid=await result(supabase.rpc('ns_invite',{p_id:chatId,p_code:invite[1]}));
           await tg('sendMessage',{chat_id:chatId,text:valid?'🎁 Приглашение принято! Подтверди свой номер до первого визита. После оплаты мастер проверит бонус.':'Приглашение недоступно для этого аккаунта. Записаться можно в обычном порядке.'});
@@ -546,7 +551,7 @@ Deno.serve(async (req) => {
           await tg('sendMessage', {
             chat_id: chatId,
             parse_mode:'HTML',text:'<b>✦ NailSpace · кабинет мастера</b>\n\n<blockquote>/journal · ближайшие визиты\n/payments · переводы на проверке\n/slots · свободное время\n/cashbox_day · касса за день</blockquote>',
-            reply_markup:{inline_keyboard:[[button('Открыть кабинет','master')],[button('График','calendar'),button('Предоплаты','deposits')],[button('Касса','cash'),button('Канал','channel')],[button('Настроить уведомления','alerts')]]},
+            reply_markup:{inline_keyboard:[[button('Открыть кабинет','master')],[button('График','calendar'),button('Предоплаты','deposits')],[button('Касса','cash'),button('Канал','channel')],[button('Рассылка клиентам','broadcast')],[button('Настроить уведомления','alerts')]]},
           });
           return json({ success: true });
         }

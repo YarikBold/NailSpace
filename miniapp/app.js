@@ -18,7 +18,8 @@
     `<button type="button" class="${c} cursor-interaction" data-go="${act}" ${extra}>${label}</button>`;
   const act = (a, l, c = '') => b(a, l, 'action ' + c);
   const head = (t, a = '') => `<div class="between"><h1>${t}</h1>${a}</div>`;
-  const logo = '<span class="monogram">NS</span>';
+  let logoSource = './nailspace.webp';
+  const logo = '<img class="monogram" src="./nailspace.webp" alt="NailSpace" width="44" height="44">';
   const arrow = I('chevron-right', 17);
   const row = (a, l, sub, left = '', right = arrow) =>
     b(a, `${left}<span class="grow">${l}<small>${sub}</small></span>${right}`, 'line');
@@ -50,12 +51,13 @@
     owner = 0,
     liveReady = false;
   const humanError = 'Ошибка соединения. Обновите данные и повторите.';
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   async function api(op, v = {}) {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...v, action: 'studio', op, initData: telegram?.initData }),
-      signal: AbortSignal.timeout(35000),
+      signal: AbortSignal.timeout?.(op === 'load' ? 18000 : 35000),
     });
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error || humanError);
@@ -120,7 +122,7 @@
       Number(v.price_max ?? v.price_min),
     ]);
     s.order = serviceIds.map((_, i) => i).filter((i) => data.services[i].is_active);
-    if (!s.order.length) throw new Error('Прайс пока пуст. Свяжитесь с мастером.');
+    if (!s.order.length && ['times', 'check'].includes(s.page)) s.page = 'book';
     s.sel = s.order.includes(serviceIds.indexOf(was)) ? serviceIds.indexOf(was) : s.order[0];
     if (!s.order.includes(serviceIds.indexOf(was))) s.chosen = false;
     s.gallery = [];
@@ -145,6 +147,7 @@
       s.favThemes = data.styles.favThemes || [];
     }
     s.quiet[s.role] = prefs.quiet ?? true;
+    s.announcements = prefs.announcements !== false;
     s.notices[s.role] = prefs.on || [true, true, true, true, true, true];
     s.lead[s.role] = prefs.lead || 60;
     s.post = data.post?.message ? data.post : null;
@@ -293,6 +296,7 @@
     }
     s.history.sort((a, b) => b.d - a.d || b.t.localeCompare(a.t));
     if (active) s.target = s.slots.findIndex((w) => w.uid === active);
+    if (!s.chosen && ['times', 'check'].includes(s.page)) s.page = 'book';
     if (first) {
       const screen = new URLSearchParams(location.search).get('screen');
       const target = screen === 'my_bookings' ? 'mine' : screen;
@@ -337,6 +341,38 @@
     }
   }
   async function boot() {
+    const splash = $('#ns-splash');
+    const start = performance.now();
+    const fullLogo = new Image();
+    fullLogo.fetchPriority = 'low';
+    fullLogo.onload = () => {
+      const upgrade = () => {
+        for (const image of root.querySelectorAll('img.monogram,.intro-mark img')) image.src = fullLogo.src;
+      };
+      upgrade();
+      logoSource = fullLogo.src;
+    };
+    fullLogo.src = '../logo_app.png';
+    try {
+      await openStudio();
+      if (splash && liveReady) {
+        const visuals = [...body.querySelectorAll('img')].slice(0, 4).map((image) => image.decode?.());
+        await Promise.all([
+          Promise.race([Promise.allSettled([document.fonts.ready, ...visuals]), wait(1350)]),
+          wait(reduced() ? 0 : Math.max(0, 1150 - (performance.now() - start))),
+        ]);
+      }
+    } finally {
+      if (splash) {
+        if (!reduced() && liveReady) {
+          splash.classList.add('leaving');
+          await wait(320);
+        }
+        splash.remove();
+      }
+    }
+  }
+  async function openStudio() {
     telegram?.ready();
     telegram?.expand();
     telegram?.setHeaderColor?.('#0c0e14');
@@ -475,6 +511,7 @@
       'loyalty',
       'settings',
       'alerts',
+      'broadcast',
       'channel',
     ],
     ['book', 'mine', 'times', 'check', 'reviews', 'transfer', 'rewards', 'alerts', 'collection'],
@@ -493,7 +530,7 @@
     return min === max ? money(min) : min + '–' + money(max);
   };
   const shortest = () => s.order.reduce((i, j) => (s.services[j][2] < s.services[i][2] ? j : i), s.order[0]);
-  const minLen = () => s.services[shortest()][2];
+  const minLen = () => s.services[shortest()]?.[2] ?? Infinity;
   const busy = (x) => x.person != null;
   const daySlots = (d) => s.slots.filter((x) => x.d === d).sort((a, b) => mins(a.t) - mins(b.t));
   const end = (x) => mins(x.t) + (x.duration || s.services[x.svc][2]);
@@ -508,6 +545,7 @@
         end(y) > mins(x.t),
     );
   const fits = (x, i, except) =>
+    (s.services[i] != null || !!except?.duration) &&
     !busy(x) &&
     !x.done &&
     !x.closed &&
@@ -532,7 +570,8 @@
   const iconBtn = (a, n, l) => b(a, I(n, 18), 'round', 'aria-label="' + l + '"');
   const sub = (t, a = '') => `<div class="between"><h3>${t}</h3>${a}</div>`;
   const img = (i, c = 'photo') => `<img class="${c}" src="${photos[i]}" alt="Работа NailSpace ${i + 1}">`;
-  const brand = () => (photos[s.cover] ? img(s.cover, 'round') : logo);
+  const brand = () =>
+    photos[s.cover] ? img(s.cover, 'round') : logo.replace('./nailspace.webp', logoSource);
   const strip = (list = s.gallery.slice(0, 4), act = 'zoom') =>
     `<div class="photoStrip">${list.map((i) => b(act + i, img(i), '', act === 'usepic' ? 'aria-pressed="' + (s.pic === i) + '"' : '')).join('')}</div>`;
   const empty = (t) => `<p class="panel soft">${t}</p>`;
@@ -566,7 +605,15 @@
     const list = visits(0),
       x = ordered().find(upcoming),
       n = week.reduce((sum, _, d) => sum + free(d).length, 0);
-    const nextLabel = !x ? 'Сегодня' : x.d > 0 ? (x.d === 1 ? 'Завтра' : dateLabel(x.d)) : mins(x.t) === nowMinutes() ? 'Сейчас' : 'Через ' + untilText(x);
+    const nextLabel = !x
+      ? 'Сегодня'
+      : x.d > 0
+        ? x.d === 1
+          ? 'Завтра'
+          : dateLabel(x.d)
+        : mins(x.t) === nowMinutes()
+          ? 'Сейчас'
+          : 'Через ' + untilText(x);
     return `<div class="between">${b('profile', brand() + '<span><h2>' + (nowMinutes() < 360 ? 'Доброй ночи!' : nowMinutes() < 720 ? 'Доброе утро!' : nowMinutes() < 1080 ? 'Добрый день!' : 'Добрый вечер!') + '</h2><small>' + esc(s.name) + ' · ' + datesFull[0] + '</small></span>', 'row')}${iconBtn('alerts', 'bell-dot', 'Уведомления')}</div>
  <div class="tilegrid">
  ${b(x ? 'visit' + id(x) : 'calendar', `${wave}<span class="eyebrow">${nextLabel}</span><div class="stack" style="gap:5px">${x ? `<span class="time">${x.t}</span><h3>${people[x.person][0]}</h3><small>${service(x.svc)}</small>` : '<h2>Записей пока нет</h2>'}</div><span class="badge">${x ? 'Открыть запись' : 'Открыть график'} ${I('arrow-up-right', 15)}</span>`, 'surface hero')}
@@ -590,7 +637,7 @@
    )
    .join(
      '',
-   )}</div></div>${row('loyalty', 'Лояльность', pendingRewards().length + ' на проверке', I('gift'))}${row('channel', 'Канал Telegram', s.post ? 'Управлять публикацией' : 'Подготовить публикацию', I('send'))}${row('settings', 'Внешний вид', skins[s.skin][0], I('palette'))}`;
+   )}</div></div>${row('broadcast', 'Рассылка клиентам', 'Личные сообщения в Telegram', I('megaphone'))}${row('loyalty', 'Лояльность', pendingRewards().length + ' на проверке', I('gift'))}${row('channel', 'Канал Telegram', s.post ? 'Управлять публикацией' : 'Подготовить публикацию', I('send'))}${row('settings', 'Внешний вид', skins[s.skin][0], I('palette'))}`;
   }
   function monthGrid(m, chosen, kind) {
     const first = new Date(year, month - 1 + m, 1, 12),
@@ -699,6 +746,9 @@
     const day = daySlots(s.day);
     return (
       head('График', act('poster', I('image', 17) + ' Карточка')) +
+      (!s.order.length
+        ? row('services', 'Добавьте услугу', 'Укажите длительность для расчёта свободного времени', I('tag'))
+        : '') +
       (ordered().some((y) => y.d < 0)
         ? act('past', 'Незавершённые визиты · ' + ordered().filter((y) => y.d < 0).length)
         : '') +
@@ -1093,7 +1143,7 @@
   function editor() {
     return (
       head('Редактирование', back('profile')) +
-      `<div class="stack panel">${field('Имя или студия', 'name', s.name, 32)}<div class="pair">${field('Telegram', 'nick', s.nick, 32)}${field('Город', 'city', s.city, 30)}</div><label>Описание<textarea id="ns-about" maxlength="2000" rows="4">${esc(s.about)}</textarea></label><small id="ns-count">${s.about.length} / 2000 · Видно клиентам</small><label>Аватар<select id="ns-cover"><option value="-1">Монограмма NS</option>${s.gallery.map((i, j) => `<option value="${i}" ${s.cover === i ? 'selected' : ''}>Фото ${j + 1} из портфолио</option>`).join('')}</select></label><p role="alert"></p>${act('saveprofile', 'Сохранить профиль', 'primary')}</div>${row('services', 'Услуги и цены', 'Порядок, стоимость и длительность', I('tag'))}${row('portfolio', 'Портфолио', s.gallery.length + ' фото', I('image'))}`
+      `<div class="stack panel">${field('Имя или студия', 'name', s.name, 32)}<div class="pair">${field('Telegram', 'nick', s.nick, 32)}${field('Город', 'city', s.city, 30)}</div><label>Описание<textarea id="ns-about" maxlength="2000" rows="4">${esc(s.about)}</textarea></label><small id="ns-count">${s.about.length} / 2000 · Видно клиентам</small><label>Аватар<select id="ns-cover"><option value="-1">Логотип NailSpace</option>${s.gallery.map((i, j) => `<option value="${i}" ${s.cover === i ? 'selected' : ''}>Фото ${j + 1} из портфолио</option>`).join('')}</select></label><p role="alert"></p>${act('saveprofile', 'Сохранить профиль', 'primary')}</div>${row('services', 'Услуги и цены', 'Порядок, стоимость и длительность', I('tag'))}${row('portfolio', 'Портфолио', s.gallery.length + ' фото', I('image'))}`
     );
   }
   function portfolio() {
@@ -1115,7 +1165,12 @@
   function servicesPage() {
     return (
       head('Услуги', back('profile')) +
-      `<div class="stack compact">${s.order.map((i, j) => `<div class="svcOrder">${row('editservice' + i, service(i), price(i) + ' · ' + duration(i), '', I('pencil', 16))}${b('up' + i, I('chevron-up', 18), 'round', 'aria-label="Выше" ' + (j ? '' : 'disabled'))}${b('down' + i, I('chevron-down', 18), 'round', 'aria-label="Ниже" ' + (j === s.order.length - 1 ? 'disabled' : ''))}</div>`).join('')}</div>${act('editservice' + s.services.length, I('plus', 17) + ' Добавить услугу', 'primary')}${s.services.map((v, i) => (s.order.includes(i) ? '' : row('unhide' + i, service(i), 'Скрыто · вернуть в прайс', I('eye-off')))).join('')}`
+      `<div class="stack compact">${s.order.map((i, j) => `<div class="svcOrder">${row('editservice' + i, service(i), price(i) + ' · ' + duration(i), '', I('pencil', 16))}${b('up' + i, I('chevron-up', 18), 'round', 'aria-label="Выше" ' + (j ? '' : 'disabled'))}${b('down' + i, I('chevron-down', 18), 'round', 'aria-label="Ниже" ' + (j === s.order.length - 1 ? 'disabled' : ''))}</div>`).join('')}</div>${act('editservice' + s.services.length, I('plus', 17) + ' Добавить услугу', 'primary')}${s.services
+        .slice(0, serviceIds.length)
+        .map((v, i) =>
+          s.order.includes(i) ? '' : row('unhide' + i, service(i), 'Скрыто · вернуть в прайс', I('eye-off')),
+        )
+        .join('')}`
     );
   }
   function editService(i) {
@@ -1168,8 +1223,8 @@
  ${s.about ? `<p>${esc(s.about)}</p>` : ''}<div class="between">${b('reviews', rating() + ' ' + arrow, 'badge')}<small>Маникюр</small></div></div>
  ${s.gallery.length ? `<div class="between"><h3>Работы</h3>${compact('collection', 'Все и избранное ' + arrow, 'bare')}</div><div class="works">${s.gallery.map((i) => b('zoom' + i, img(i), '')).join('')}</div>` : ''}
  ${mine ? row('visit' + id(mine), dateLabel(mine.d) + ' · ' + mine.t, statusOf(mine), I('calendar-check')) : ''}
- <div class="stack compact"><div class="between"><h2>Маникюр</h2><small>Шаг 1 из 4</small></div>
- <div class="stack compact">${s.order.map((i) => b('selectsvc' + i, `<div class="grow"><span class="name">${service(i)}</span><small>${price(i)} · ${duration(i)}</small></div><span class="pick">${s.chosen && s.sel === i ? 'Выбрано' : 'Выбрать'}</span>`, 'price-line', 'aria-pressed="' + !!(s.chosen && s.sel === i) + '"')).join('')}</div>
+ <div class="stack compact"><div class="between"><h2>Маникюр</h2>${s.order.length ? '<small>Шаг 1 из 4</small>' : ''}</div>
+ ${s.order.length ? '' : empty('Запись временно закрыта. Ваши визиты доступны в разделе «Мои записи».')}<div class="stack compact">${s.order.map((i) => b('selectsvc' + i, `<div class="grow"><span class="name">${service(i)}</span><small>${price(i)} · ${duration(i)}</small></div><span class="pick">${s.chosen && s.sel === i ? 'Выбрано' : 'Выбрать'}</span>`, 'price-line', 'aria-pressed="' + !!(s.chosen && s.sel === i) + '"')).join('')}</div>
  </div></div>`;
   }
   function times() {
@@ -1451,6 +1506,7 @@
     );
   }
   const back = (a) => b(a, I('arrow-left', 21), 'round', 'aria-label="Назад"');
+  const hiddenReviewIds = [];
   function reviewPage() {
     return (
       head('Отзывы', back(s.role ? 'book' : 'profile')) +
@@ -2052,10 +2108,13 @@
     s.loyaltyOn &&
     s.offers.filter((o) => o.owner === owner && o.status === 'ready').sort((a, b) => b.rate - a.rate)[0];
   const stamps = (i) =>
-    Math.max(
-      0,
-      history(i).filter((y) => y.sum > 0).length -
-        s.offers.filter((o) => o.owner === i && o.kind === 'visits').reduce((n, o) => n + o.goal, 0),
+    Math.min(
+      s.goal,
+      Math.max(
+        0,
+        history(i).filter((y) => y.sum > 0).length -
+          s.offers.filter((o) => o.owner === i && o.kind === 'visits').reduce((n, o) => n + o.goal, 0),
+      ),
     );
   const stateLabels = {
     blocked: 'Не подходит',
@@ -2083,11 +2142,15 @@
           'aria-pressed="' + s.useBonus + '"',
         );
   }
+  function cardNumber(i) {
+    const number = previewMode ? '' : raw.clients.find((c) => c.id === clientIds[i])?.card;
+    return number ? 'Карта № ' + esc(number) + ' · ' : '';
+  }
   function passReward(i) {
     const n = stamps(i),
       offers = s.offers.filter((o) => o.owner === i),
       ready = offers.filter((o) => o.status === 'ready');
-    return `<div class="member stack">${etching}<div class="between"><span class="eyebrow">NAILSPACE · CLUB</span>${I('sparkles', 19)}</div><div><h2>${people[i][0]}</h2><small>Карта № 00${41 + i} · ${ready.length ? 'Доступно скидок · ' + ready.length : 'Персональная карта'}</small></div><div class="stamps">${Array.from({ length: s.goal }, (_, j) => `<span style="animation-delay:${j * 50}ms" class="${j < n ? 'lit' : ''}">${j < n ? I('check', 16) : j === s.goal - 1 ? I('gift', 16) : j + 1}</span>`).join('')}</div><div class="between"><strong>${n} из ${s.goal} ${per(s.goal, 'визит', 'визита', 'визитов')}</strong><strong>Скидка ${stampRateFor(i)}%</strong></div></div>`;
+    return `<div class="member stack">${etching}<div class="between"><span class="eyebrow">NAILSPACE · CLUB</span>${I('sparkles', 19)}</div><div><h2>${people[i][0]}</h2><small>${cardNumber(i)}${ready.length ? 'Доступно скидок · ' + ready.length : 'Персональная карта'}</small></div><div class="stamps">${Array.from({ length: s.goal }, (_, j) => `<span style="animation-delay:${j * 50}ms" class="${j < n ? 'lit' : ''}">${j < n ? I('check', 16) : j === s.goal - 1 ? I('gift', 16) : j + 1}</span>`).join('')}</div><div class="between"><strong>${n} из ${s.goal} ${per(s.goal, 'визит', 'визита', 'визитов')}</strong><strong>Скидка ${stampRateFor(i)}%</strong></div></div>`;
   }
   function rewards() {
     return (
@@ -2166,7 +2229,7 @@
   const archives = new Map();
   function portfolioShot(i) {
     const chosen = matchSvc(i);
-    if (!publicPics.has(i) || !s.gallery.includes(i)) {
+    if (chosen == null || !publicPics.has(i) || !s.gallery.includes(i)) {
       sheet('Фото к записи', img(i, 'lightbox'));
       return;
     }
@@ -2289,10 +2352,206 @@
   const timeNames = ['За 24 часа', 'За 2 часа', 'За час', 'За 30 минут'],
     leads = [1440, 120, 60, 30];
 
+  const audiences = ['Все клиенты', 'С записью впереди', 'Записаны на завтра'];
+  const segmentsMail = ['all', 'upcoming', 'tomorrow'];
+  const linksMail = ['book', 'mine', 'none'];
+  const mailCta = ['Выбрать время', 'Мои записи', 'Без кнопки'];
+  const mailPresets = [
+    [
+      'Окошки',
+      'calendar-plus',
+      'Открыта запись 💅',
+      'Появились свободные окошки на маникюр. Выберите удобное время в календаре.',
+      'book',
+    ],
+    [
+      'Визит',
+      'clock-3',
+      'До встречи в студии ✨',
+      'Проверьте дату и время своего визита. Если планы изменились, пожалуйста, предупредите меня заранее.',
+      'mine',
+    ],
+    [
+      'Новости',
+      'sparkles',
+      'Новинки в студии',
+      'В палитре появились новые оттенки. Покажу их на следующем визите!',
+      'book',
+    ],
+  ];
+  let mailStats,
+    mailPoll,
+    mailVersion = 0,
+    confirmMail,
+    stopMail,
+    showLatest = false;
+  const blankMail = () => ({ audience: 'all', title: '', body: '', link: 'book' });
+  let mail = blankMail();
+  const recipients = (n) => n + ' ' + per(n, 'получатель', 'получателя', 'получателей');
+  function statusCards() {
+    if (!mailStats?.history.length) return '';
+    return (
+      sub('Последние рассылки', iconBtn('mailreload', 'refresh-cw', 'Обновить статус')) +
+      mailStats.history
+        .map((item, i) => {
+          const pending = item.waiting + item.sending;
+          return `<article class="panel stack compact mail-history"><div class="between"><strong>${esc(item.title)}</strong><small>${localTime(item.sent_at).slice(11, 16)} · ${dateLabel(daysFrom(item.sent_at))}</small></div>
+        <div class="load"><i style="width:${(100 * item.sent) / Math.max(1, item.total)}%"></i></div>
+        <div class="between"><strong>${item.sent} из ${item.total} отправлено</strong><small>${item.stopped_at ? 'Остановлена' : pending ? 'В очереди · ' + pending : 'Завершена'}</small></div>
+        ${item.failed || item.skipped || item.unknown ? '<small>Ошибки · ' + item.failed + ' &nbsp; Пропущено · ' + item.skipped + ' &nbsp; Без ответа · ' + item.unknown + '</small>' : ''}
+        ${item.waiting && !item.stopped_at ? compact('mailstop' + i, 'Остановить очередь', 'danger') : ''}</article>`;
+        })
+        .join('')
+    );
+  }
+  async function mailUpdate() {
+    clearTimeout(mailPoll);
+    const version = ++mailVersion;
+    try {
+      const stats = await api('mailStatus');
+      if (version !== mailVersion || s.page !== 'broadcast' || s.role) return;
+      mailStats = stats;
+      $('#ns-mailnum').textContent = recipients(stats.counts[segmentsMail.indexOf(mail.audience)]);
+      {
+        $('#ns-mailhistory').innerHTML = statusCards();
+        icons();
+        if (showLatest) {
+          showLatest = false;
+          body.scrollTop = body.scrollHeight;
+        }
+      }
+      if (stats.history.some((h) => h.sending || (h.waiting && !h.stopped_at)))
+        mailPoll = setTimeout(() => {
+          if (s.page === 'broadcast' && !s.role && !document.hidden) mailUpdate();
+        }, 8000);
+    } catch {
+      if (s.page === 'broadcast' && $('#ns-mailnum'))
+        $('#ns-mailnum').textContent = 'Обновить число получателей';
+    }
+  }
+  function broadcast() {
+    const idx = segmentsMail.indexOf(mail.audience);
+    return (
+      head('Рассылка', back('alerts')) +
+      b(
+        'mailaudience',
+        wave +
+          '<span class="mail-medal">' +
+          I('users', 23) +
+          '</span><span class="grow"><small>Получатели в Telegram</small><h2>' +
+          audiences[idx] +
+          '</h2><span id="ns-mailnum">' +
+          (mailStats ? recipients(mailStats.counts[idx]) : 'Считаем получателей…') +
+          '</span></span>' +
+          I('chevron-right'),
+        'surface mail-hero row',
+      ) +
+      `<div class="stack compact">${sub('Шаблоны', compact('mailblank', 'Очистить', 'bare'))}
+       <div class="trio mail-templates">${mailPresets.map(([label, icon], i) => b('mailpreset' + i, I(icon, 19) + label, 'action tiny quiet')).join('')}</div></div>
+       <div class="panel stack mail-editor">
+       ${field('Заголовок', 'mailtitle', mail.title, 70)}
+       <label><span class="between">Текст сообщения<small id="ns-mailcount">${mail.body.length} / 1500</small></span><textarea rows="4" id="ns-mailbody" placeholder="Напишите клиентам о свободных окошках или новостях студии" maxlength="1500">${esc(mail.body)}</textarea></label>
+       <label>Кнопка в сообщении<select id="ns-maillink">${linksMail.map((l, i) => '<option value="' + l + '" ' + (mail.link === l ? 'selected' : '') + '>' + mailCta[i] + '</option>').join('')}</select></label>
+       </div>
+       ${act('mailpreview', I('eye', 18) + ' Предпросмотр', 'primary wide')}
+       ${act('mailtest', I('send', 16) + ' Отправить только себе', 'quiet wide')}
+       <small>Один клиент получит одно сообщение. Учитываем отписки и тихие часы по Москве.</small>
+       <div id="ns-mailhistory" class="stack">${statusCards()}</div>`
+    );
+  }
+  function mailAction(key, num) {
+    const trimmed = { ...mail, body: mail.body.trim(), title: mail.title.trim() };
+    switch (key) {
+      case 'mailreload':
+        return mailUpdate();
+      case 'mailaudience':
+        if (!mailStats)
+          return mailUpdate().then(() => {
+            if (mailStats) return mailAction('mailaudience', 0);
+          });
+        return sheet(
+          'Кому отправить',
+          audiences
+            .map((name, i) =>
+              row(
+                'mailsegment' + i,
+                name,
+                recipients(mailStats.counts[i]),
+                I(['users', 'calendar-check', 'calendar-days'][i]),
+                mail.audience === segmentsMail[i] ? I('check', 18) : '',
+              ),
+            )
+            .join('') +
+            '<small>Только личные чаты бота. Для выборки по дате учитываются подтверждённые записи по Москве.</small>',
+        );
+      case 'mailsegment':
+        mail.audience = segmentsMail[num];
+        draw(false, true);
+        return;
+      case 'mailblank':
+        mail = blankMail();
+        draw(false, true);
+        return;
+      case 'mailpreset': {
+        const [, , title, body, link] = mailPresets[num];
+        Object.assign(mail, { title, body, link });
+        draw(false, true);
+        return;
+      }
+      case 'mailtest':
+      case 'mailpreview':
+        if (!trimmed.title || !trimmed.body) {
+          note('Добавьте заголовок и текст');
+          return;
+        }
+        if (key === 'mailtest') return api('mailTest', trimmed).then(() => note('Тест отправлен только вам'));
+        return api('mailPreview', trimmed).then(({ count, id }) => {
+          confirmMail = id;
+          const cta = mailCta[linksMail.indexOf(trimmed.link)];
+          sheet(
+            'Предпросмотр',
+            `<div class="mail-preview"><div class="row">${logo}<strong>NailSpace<small>Бот · личное сообщение</small></strong></div>
+            <div class="mail-message"><strong>${esc(trimmed.title)}</strong><p>${esc(trimmed.body)}</p><i>NailSpace</i></div>
+            ${trimmed.link === 'none' ? '' : '<div class="mail-link">' + cta + I('arrow-up-right', 16) + '</div>'}</div>
+            <div class="between"><strong>${audiences[segmentsMail.indexOf(trimmed.audience)]}</strong><small>${recipients(count)}</small></div>
+            ${count ? '<small>Сообщения уйдут в личные чаты. Уже отправленные сообщения нельзя отозвать.</small>' + act('mailconfirm', I('send', 18) + ' Отправить · ' + count, 'primary wide') : '<small>В этой группе пока нет доступных получателей.</small>'}
+            ${act('close', 'К редактированию', 'quiet')}`,
+          );
+        });
+      case 'mailconfirm':
+        if (!confirmMail) return;
+        return api('mailConfirm', { id: confirmMail }).then(() => {
+          confirmMail = null;
+          mail = blankMail();
+          showLatest = true;
+          draw(false);
+        });
+      case 'mailstop':
+        stopMail = mailStats.history[num].id;
+        return sheet(
+          'Остановить рассылку?',
+          '<p>Отменим оставшуюся очередь. Сообщения, которые уже переданы боту, могут дойти до клиентов.</p>' +
+            act('mailstopnow', 'Остановить очередь', 'danger') +
+            act('close', 'Назад'),
+        );
+      case 'mailstopnow':
+        return api('mailStop', { id: stopMail }).then(() => {
+          close();
+          note('Очередь остановлена');
+          return mailUpdate();
+        });
+    }
+  }
+
   function alerts() {
     const r = s.role;
     return (
       head('Уведомления', back(r ? 'mine' : 'home')) +
+      (r
+        ? '<label class="switch">Рассылки мастера<input type="checkbox" data-announcements="yes" ' +
+          (s.announcements ? 'checked' : '') +
+          '></label><small>Можно отключить новости студии и оставить напоминания о визитах.</small>'
+        : row('broadcast', 'Рассылка клиентам', 'Сообщение в чат бота', I('megaphone'))) +
       row('botchat', 'Чат NailSpace', r ? 'Сообщения клиенту' : 'Сообщения мастеру', I('send')) +
       `<div class="panel stack compact">${topics[r].map((l, i) => `<label class="switch">${l}<input type="checkbox" data-notice="${i}" ${s.notices[r][i] ? 'checked' : ''}></label>`).join('')}</div>
  ${sub('Напомнить о визите')}<div class="pair">${leads.map((v, i) => compact('lead' + v, timeNames[i], s.lead[r] === v ? 'primary' : '')).join('')}</div>
@@ -2404,6 +2663,7 @@
     return { changes, add, remove };
   }
   const prefsData = () => ({
+    announcements: s.announcements,
     on: s.notices[s.role],
     lead: s.lead[s.role],
     quiet: s.quiet[s.role],
@@ -2438,6 +2698,11 @@
       x = s.slots[num];
     if (a === 'retry') return boot();
     if (!liveReady) return;
+    if (!s.order.length && ['again', 'new', 'who', 'rangeopen', 'add', 'preset', 'group'].includes(key)) {
+      note(s.role ? 'Прайс пока пуст. Свяжитесь с мастером.' : 'Сначала добавьте услугу в прайс.');
+      return;
+    }
+    if (key.startsWith('mail') && !s.role) return mailAction(key, num);
     const commit = async (op, data = {}, page = null, message = 'Сохранено') => {
       await api(op, data);
       await refresh();
@@ -2489,6 +2754,14 @@
         readBank();
         {
           const v = bankDraft.banks[editBank];
+          if (!Number.isInteger(bankDraft.amount) || bankDraft.amount < 1)
+            return error('Укажите сумму в целых рублях.');
+          if (
+            !v.person ||
+            !/^[+()0-9 -]{10,24}$/.test(v.number) ||
+            ![10, 11].includes(v.number.replace(/\D/g, '').length)
+          )
+            return error('Проверьте ФИО и номер телефона получателя.');
           if (bankDraft.amount > Math.min(...s.order.map((i) => s.services[i][1])))
             throw new Error('Предоплата превышает цену услуги.');
           return commit(
@@ -2599,13 +2872,19 @@
       }
       case 'remove':
       case 'undo': {
-        const j = key === 'undo' ? s.removed.at(-1) : num;
-        return commit(
-          'moderate',
-          { id: reviews[j][3], show: key === 'undo' },
-          null,
-          key === 'undo' ? 'Отзыв восстановлен' : 'Отзыв скрыт',
-        );
+        const hidden = reviews.filter((_, i) => s.removed.includes(i)).map((v) => v[3]);
+        const id =
+          key === 'undo'
+            ? ([...hiddenReviewIds].reverse().find((r) => hidden.includes(r)) ?? hidden.at(-1))
+            : reviews[num]?.[3];
+        if (!id) return;
+        await api('moderate', { id, show: key === 'undo' });
+        if (key === 'remove') hiddenReviewIds.push(id);
+        else if (hiddenReviewIds.includes(id)) hiddenReviewIds.splice(hiddenReviewIds.indexOf(id), 1);
+        await refresh();
+        draw(false, true);
+        note(key === 'undo' ? 'Отзыв восстановлен' : 'Отзыв скрыт');
+        return;
       }
       case 'review':
         sheet(
@@ -2908,6 +3187,7 @@
     go('channel');
   }
   const views = {
+    broadcast,
     settings,
     loyalty,
     rewards,
@@ -2978,6 +3258,8 @@
     body.dataset.screen = s.page;
     body.innerHTML = '<section>' + views[s.page]() + '</section>';
     body.scrollTop = keep ? scroll : 0;
+    if (s.page === 'broadcast') mailUpdate();
+    else clearTimeout(mailPoll);
     const tabs = menus[s.role],
       page =
         {
@@ -2986,6 +3268,7 @@
           rewards: 'mine',
           collection: 'book',
           channel: 'home',
+          broadcast: 'home',
           alerts: s.role ? 'mine' : 'home',
           reviews: s.role ? 'book' : 'profile',
           poster: s.from || 'home',
@@ -3045,7 +3328,9 @@
     returnTo?.focus({ preventScroll: true });
   }
   function error(t) {
-    layer.querySelector('[role=alert]').textContent = t;
+    const alert = layer.querySelector('[role=alert]') || body.querySelector('[role=alert]');
+    if (alert) alert.textContent = t;
+    else note(t);
   }
   function choices(a, svc, except) {
     const options = daysAll
@@ -3561,7 +3846,8 @@
         break;
       case 'clearday':
         remember();
-        for (const y of daySlots(s.day)) if (!busy(y) && !y.done && upcoming(y) && (y.d || mins(y.t) > nowMinutes())) y.closed = true;
+        for (const y of daySlots(s.day))
+          if (!busy(y) && !y.done && upcoming(y) && (y.d || mins(y.t) > nowMinutes())) y.closed = true;
         draw(false, true);
         note('Свободные окна закрыты');
         break;
@@ -3652,6 +3938,7 @@
           break;
         }
         if (!s.chosen || !s.order.includes(s.sel)) break;
+        if (!s.amount && !previewMode) return note('Предоплата пока не настроена. Напишите мастеру.');
         if (!free(s.day, s.sel).length) s.day = daysAll.find((d) => free(d, s.sel).length) ?? 0;
         if (reserved()) {
           go('transfer');
@@ -3844,6 +4131,7 @@
   }
   root.addEventListener('click', (e) => {
     const target = e.target.closest('[data-go]');
+    if (loading) return;
     if (e.target === layer) {
       close();
       return;
@@ -3855,6 +4143,10 @@
   });
   root.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.id === 'ns-maillink') {
+      mail.link = el.value;
+      return;
+    }
     if (el.dataset.range) {
       s[el.dataset.range] = +el.value;
       changePose();
@@ -3864,6 +4156,16 @@
     if (el.dataset.notice != null) {
       s.notices[s.role][+el.dataset.notice] = el.checked;
       savePrefs();
+      return;
+    }
+    if (el.dataset.announcements) {
+      s.announcements = el.checked;
+      savePrefs();
+      return;
+    }
+    if (el.id === 'ns-mailtitle' || el.id === 'ns-mailbody') {
+      mail[el.id === 'ns-mailtitle' ? 'title' : 'body'] = el.value;
+      $('#ns-mailcount').textContent = mail.body.length + ' / 1500';
       return;
     }
     if (el.dataset.quiet) {
@@ -4002,7 +4304,7 @@
   });
   root.addEventListener('keydown', (e) => {
     if (!layer.firstChild) return;
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape' && !loading) close();
     if (e.key === 'Tab') {
       const fields = [...layer.querySelectorAll('button:not(:disabled),input,select,textarea')],
         first = fields[0],
@@ -4028,6 +4330,7 @@
     if (liveReady && !loading) tick();
   }, 1000);
   document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && s.page === 'broadcast' && !s.role) mailUpdate();
     if (
       !document.hidden &&
       liveReady &&

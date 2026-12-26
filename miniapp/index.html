@@ -6,19 +6,61 @@
     <meta name="theme-color" content="#0c0e14" />
     <meta name="referrer" content="no-referrer" />
     <title>NailSpace · онлайн-запись</title>
-    <link rel="stylesheet" href="./style.css?v=studio26" />
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="preload" href="./nailspace.webp" as="image" />
+    <link rel="preload" href="./fonts/playfair-display-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./style.css?v=studio27" />
+    <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
     <script defer src="./vendor/lucide.min.js"></script>
     <script defer src="./vendor/html-to-image.js"></script>
-    <script defer src="./app.js?v=studio26"></script>
+    <script defer src="./app.js?v=studio27"></script>
   </head>
   <body>
     <div id="ns-demo" lang="ru">
       <div id="ns-switch" aria-label="Предпросмотр"></div>
       <div id="ns-app" aria-label="NailSpace">
-        <div id="ns-content">
-          <div class="loading" role="status" aria-label="Загрузка"><i></i><i></i><i></i><i></i></div>
+        <div id="ns-splash" role="status" aria-label="Загрузка NailSpace">
+          <div class="intro-glow"></div>
+          <div class="intro-word">
+            <div class="intro-mark" aria-hidden="true">
+              <img src="./nailspace.webp" width="124" height="124" alt="" fetchpriority="high" />
+              <svg viewBox="0 0 200 200" fill="none" stroke="currentColor">
+                <ellipse
+                  cx="100"
+                  cy="100"
+                  rx="100"
+                  ry="36"
+                  transform="rotate(-32 100 100)"
+                  opacity=".55"
+                  mask="url(#orbit-cut)"
+                />
+                <defs>
+                  <mask id="orbit-cut">
+                    <rect width="200" height="200" fill="white" />
+                    <circle cx="100" cy="100" r="61" fill="black" />
+                  </mask>
+                </defs>
+                <circle cx="100" cy="100" r="63" opacity=".36" />
+                <circle class="intro-stroke" cx="100" cy="100" r="69" pathLength="100" />
+
+                <path
+                  class="intro-star"
+                  d="M157 39 Q159 56 174 56 Q159 58 157 73 Q155 58 140 56 Q155 55 157 39Z"
+                  fill="currentColor"
+                />
+                <path
+                  class="intro-star second"
+                  d="M43 133 Q44 143 54 144 Q44 145 43 155 Q42 145 32 144 Q42 143 43 133Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </div>
+            <strong>nail space</strong>
+            <div class="intro-track"></div>
+            <small>Загружаем расписание</small>
+          </div>
+          <a class="intro-retry" href="">Загрузить ещё раз</a>
         </div>
+        <div id="ns-content"></div>
         <div id="ns-total"></div>
         <div id="ns-tip" role="status"></div>
         <nav aria-label="Разделы"></nav>

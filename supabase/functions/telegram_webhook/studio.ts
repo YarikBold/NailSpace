@@ -1,3 +1,4 @@
+import { broadcast } from './broadcast.ts';
 import { MASTER_CHAT_ID, SUPABASE_URL, json, supabase as db, tg, validateInitData } from './telegram.ts';
 import {
   sendPaymentMessage,
@@ -118,6 +119,7 @@ export async function load(user: any, master: boolean, readOnly = false) {
     }
     const rec = clients.get(c.id);
     if (rec) {
+      rec.card = c.code.slice(0, 8).toUpperCase();
       rec.profile = master ? c.profile : { tag: c.profile.tag === 4 ? 4 : 0, personal: c.profile.personal };
       if (c.phone) rec.phone = '+7' + c.phone;
       rec.verified = !!c.phone;
@@ -266,6 +268,10 @@ async function change(p: any, u: any, m: boolean) {
               on,
               lead,
               quiet: !!quiet,
+              announcements:
+                typeof p.announcements === 'boolean'
+                  ? p.announcements
+                  : (await prefs(uid)).announcements !== false,
               liked: Array.isArray(liked) ? liked.filter(isId).slice(0, 200) : [],
             },
           })
@@ -303,6 +309,12 @@ async function change(p: any, u: any, m: boolean) {
   }
   check(m, 'Только для мастера.');
   switch (p.op) {
+    case 'mailStatus':
+    case 'mailPreview':
+    case 'mailConfirm':
+    case 'mailTest':
+    case 'mailStop':
+      return broadcast(p);
     case 'cancel':
     case 'move': {
       const a = await result(
@@ -503,12 +515,10 @@ async function change(p: any, u: any, m: boolean) {
       );
       check(/^(site:)?[0-9]{1,24}$/.test(p.id));
       await result(
-        db
-          .from('ns_clients')
-          .upsert({
-            id: p.id,
-            profile: { tag, birthday: text(birthday, 10), note: text(note, 200), personal },
-          }),
+        db.from('ns_clients').upsert({
+          id: p.id,
+          profile: { tag, birthday: text(birthday, 10), note: text(note, 200), personal },
+        }),
       );
       return;
     }
