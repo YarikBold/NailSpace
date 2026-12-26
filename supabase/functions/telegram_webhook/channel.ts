@@ -187,14 +187,7 @@ export function render(
     92,
   ).data;
 }
-export async function publish(input: any) {
-  const ch = await setting('channel');
-  check(ch?.id, 'Сначала подключите канал.');
-  const prev = await setting('publication');
-  const post = input
-    ? { ...input, channel: ch.id, message: prev?.channel === ch.id ? prev.message : null }
-    : prev;
-  if (!post || post.channel !== ch.id) return;
+async function scheduleFor(post: any) {
   check(/^\d{4}-\d{2}-\d{2}$/.test(post.start) && [1, 3, 7, 30].includes(post.period));
   const start = Date.parse(post.start),
     end = start + post.period * 86400000;
@@ -211,6 +204,99 @@ export async function publish(input: any) {
           (s.hot ? ' ' + (s.hot.up ? '+' : '-') + s.hot.v + (s.hot.unit ? ' ₽' : '%') : ''),
       );
   }
+  return { start, grouped };
+}
+
+function scheduleSnapshot(grouped: Map<string, string[]>) {
+  const current = [...grouped]
+    .flatMap(([date, list]) => list.map((t) => date + ' ' + t.replace('-', '−')))
+    .join('|');
+  return current;
+}
+
+// Only the master's explicit fallback action sends a message from the bot.
+// Preparing a share never sends anything to a recipient or to a linked channel.
+export async function shareCard(post: any) {
+  const { grouped } = await scheduleFor(post);
+  check(
+    grouped.size > 0 && scheduleSnapshot(grouped) === post.snapshot,
+    'Окна изменились. Обновите график перед отправкой.',
+  );
+  const prefix = 'data:image/jpeg;base64,';
+  check(
+    typeof post.cover === 'string' && post.cover.startsWith(prefix) && post.cover.length < 6700000,
+    'Не удалось подготовить фото.',
+  );
+  const bytes = Uint8Array.from(atob(post.cover.slice(prefix.length)), (c) => c.charCodeAt(0));
+  check(
+    bytes.length < 5000000 &&
+      bytes[0] === 255 &&
+      bytes[1] === 216 &&
+      bytes[2] === 255 &&
+      bytes.at(-2) === 255 &&
+      bytes.at(-1) === 217,
+    'Не удалось подготовить фото.',
+  );
+  const url = 'https://t.me/nailspace_formbot?start=book';
+  const caption =
+    [post.title || 'Свободные окошки', post.contact, 'Время московское'].filter(Boolean).join('\n') +
+    '\n\n' +
+    url;
+  const reply_markup = { inline_keyboard: [[{ text: 'Записаться', url }]] };
+  if (post.toSelf) {
+    const body = new FormData();
+    body.set('chat_id', MASTER_CHAT_ID);
+    body.set('photo', new Blob([bytes], { type: 'image/jpeg' }), 'nailspace.jpg');
+    body.set('caption', caption);
+    body.set('reply_markup', JSON.stringify(reply_markup));
+    const reply = await fetch(TG + '/sendPhoto', { method: 'POST', body })
+      .then((r) => r.json())
+      .catch(() => null);
+    check(reply?.ok, 'Не удалось подтвердить отправку. Проверьте личный чат с ботом.');
+    return { sent: true };
+  }
+  const storage = db.storage.from(bucket);
+  const old = await storage.list('shares', { limit: 50, sortBy: { column: 'created_at', order: 'asc' } });
+  const expired = old.data
+    ?.filter(
+      (f) => /^[a-f0-9-]+\.jpg$/.test(f.name) && Date.parse(f.created_at || '') < Date.now() - 86400000,
+    )
+    .map((f) => 'shares/' + f.name);
+  if (expired?.length) await storage.remove(expired);
+  const path = 'shares/' + crypto.randomUUID() + '.jpg';
+  await result(storage.upload(path, bytes, { contentType: 'image/jpeg' }));
+  const { signedUrl } = await result(storage.createSignedUrl(path, 3600));
+  const reply = await tg('savePreparedInlineMessage', {
+    user_id: Number(MASTER_CHAT_ID),
+    allow_user_chats: true,
+    allow_bot_chats: true,
+    allow_group_chats: true,
+    allow_channel_chats: true,
+    result: {
+      type: 'photo',
+      id: crypto.randomUUID(),
+      photo_url: signedUrl,
+      thumbnail_url: signedUrl,
+      caption,
+      reply_markup,
+    },
+  });
+  check(
+    reply?.ok && reply?.result?.id,
+    'Не удалось открыть выбор чата. Получите карточку в чате бота и перешлите её.',
+  );
+  return { id: reply.result.id };
+}
+
+export async function publish(input: any) {
+  const ch = await setting('channel');
+  check(ch?.id, 'Сначала подключите канал.');
+  const prev = await setting('publication');
+  const post = input
+    ? { ...input, channel: ch.id, message: prev?.channel === ch.id ? prev.message : null }
+    : prev;
+  if (!post || post.channel !== ch.id) return;
+  const { start, grouped } = await scheduleFor(post);
   const caption: string[] = [];
   for (const [d, times] of grouped) {
     const date = d.slice(8) + '.' + d.slice(5, 7);
@@ -239,9 +325,7 @@ export async function publish(input: any) {
   );
   let bytes;
   if (input) {
-    const current = [...grouped]
-      .flatMap(([date, list]) => list.map((t) => date + ' ' + t.replace('-', '−')))
-      .join('|');
+    const current = scheduleSnapshot(grouped);
     check(snapshot === current && current, 'Окна изменились. Обновите график перед публикацией.');
     check(typeof cover === 'string' && cover.startsWith('data:image/jpeg;base64,') && cover.length < 9000000);
     bytes = Uint8Array.from(atob(cover.split(',')[1]), (c) => c.charCodeAt(0));

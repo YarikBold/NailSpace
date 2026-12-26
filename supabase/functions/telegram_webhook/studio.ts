@@ -27,7 +27,7 @@ import {
   windowData,
   button,
 } from './common.ts';
-import { connect, publish } from './channel.ts';
+import { connect, publish, shareCard } from './channel.ts';
 const number = (n: any, max: number, min = 0) => Number.isInteger(n) && n >= min && n <= max;
 const text = (v: unknown, n = 120) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 const person = (a: any) => a.chat_id || 'site:' + String(a.phone).replace(/\D/g, '') || a.id;
@@ -50,13 +50,19 @@ async function listVisits(master: boolean, id: string) {
     if (page.length < 500) return rows;
   }
 }
-export async function load(user: any, master: boolean, readOnly = false) {
+async function checkActive(id: string) {
+  check(
+    !(await result(db.from('ns_removed_contacts').select('id').eq('id', id).maybeSingle())),
+    'Контакт удалён из базы клиентов.',
+  );
+}
+export async function load(user: any, master: boolean, readOnly = false, splitHistory = true) {
   const uid = String(user.id);
   if (!readOnly) {
     await expireHolds();
     await result(db.from('ns_clients').upsert({ id: uid }, { onConflict: 'id', ignoreDuplicates: true }));
   }
-  const [windows, visits, settings, customers, offers, profile, gallery, reviews, expenses] =
+  const [windows, visits, settings, customers, offers, profile, gallery, reviews, expenses, removedRows] =
     await Promise.all([
       windowData(),
       listVisits(master, uid),
@@ -86,7 +92,9 @@ export async function load(user: any, master: boolean, readOnly = false) {
             db.from('ns_expenses').select('*').order('created_at', { ascending: false }).order('id'),
           )
         : [],
+      master ? allPages(() => db.from('ns_removed_contacts').select('id').order('id')) : [],
     ]);
+  const removed = new Set(removedRows.map((r: any) => r.id));
   const config = Object.fromEntries(settings.map((r: any) => [r.key, r.value]));
   const payment = config.payment || paymentSettings();
   const me = customers.find((c: any) => c.id === uid) || {};
@@ -138,7 +146,11 @@ export async function load(user: any, master: boolean, readOnly = false) {
     appearance: config.appearance,
     rules: config.rules,
     payment: master && payment ? { ...payment, index: bank(payment) } : { amount: payment?.amount },
-    clients: [...clients.values()],
+    // Older Mini App builds still resolve visit owners by index in the full list.
+    clients: [...clients.values()].filter((c) => !splitHistory || !removed.has(c.id)),
+    pastClients: splitHistory
+      ? [...clients.values()].filter((c) => removed.has(c.id)).map((c) => ({ id: c.id, name: c.name }))
+      : [],
     visits,
     offers: master
       ? offers
@@ -202,6 +214,7 @@ async function book(p: any, u: any, master: boolean) {
     client = await result(
       db.from('appointments').select('chat_id,client_name,phone,contact').eq('id', p.person).single(),
     );
+    if (client.chat_id) await checkActive(client.chat_id);
   }
   const files = Array.isArray(p.files) ? p.files.slice(0, 5) : [];
   for (const path of files) {
@@ -249,7 +262,7 @@ async function change(p: any, u: any, m: boolean) {
   const uid = String(u.id);
   switch (p.op) {
     case 'load':
-      return load(u, m);
+      return load(u, m, false, p.directoryVersion === 2);
     case 'upload':
       return upload(p, uid, m);
     case 'preferences': {
@@ -514,6 +527,7 @@ async function change(p: any, u: any, m: boolean) {
         number(tag, 4) && (!personal || (number(personal.invite, 50, 1) && number(personal.visits, 50, 1))),
       );
       check(/^(site:)?[0-9]{1,24}$/.test(p.id));
+      await checkActive(p.id);
       await result(
         db.from('ns_clients').upsert({
           id: p.id,
@@ -549,6 +563,17 @@ async function change(p: any, u: any, m: boolean) {
     case 'connect':
       await connect(text(p.handle));
       return;
+    case 'shareCard':
+      return shareCard({
+        title: text(p.title, 60),
+        contact: text(p.contact, 50),
+        period: p.period,
+        start: p.start,
+        hotOnly: !!p.hotOnly,
+        cover: p.cover,
+        snapshot: p.snapshot,
+        toSelf: p.toSelf === true,
+      });
     case 'publish':
       await publish({
         style: p.style,

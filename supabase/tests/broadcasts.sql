@@ -25,5 +25,8 @@ begin
   perform public.ns_mail_confirm(m);
   perform public.ns_mail_stop(m);
   if exists(select from public.ns_mail_batch('999')) then raise exception 'Failed to stop';end if;
+  insert into public.ns_removed_contacts(id) values ('101');
+  if exists(select from public.ns_audience('999') where recipient='101') then raise exception 'Removed contact in audience'; end if;
+  if not exists(select from public.ns_deliveries where recipient='101') then raise exception 'Delivery history lost'; end if;
 end $$;
 rollback;

@@ -159,7 +159,7 @@
     s.birthdays = [];
     s.tags = [];
     s.cancels = [];
-    for (const c of data.clients) {
+    for (const c of [...data.clients, ...(s.role ? [] : data.pastClients || [])]) {
       const i = people.length,
         p = c.profile || {};
       clientIds.push(c.id);
@@ -311,7 +311,7 @@
     liveReady = true;
   }
   async function refresh(first = false) {
-    const data = await api('load');
+    const data = await api('load', { directoryVersion: 2 });
     populate(data, first);
   }
   function failure(err) {
@@ -815,7 +815,10 @@
     );
   };
   const personList = (a = 'person') =>
-    people.map((p, i) => (a !== 'person' || filtered(p, i) ? personRow(p, i, a) : '')).join('');
+    people
+      .slice(0, raw.clients.length)
+      .map((p, i) => (a !== 'person' || filtered(p, i) ? personRow(p, i, a) : ''))
+      .join('');
   function clients() {
     return (
       head('Клиенты', act('new', I('plus', 17) + ' Запись', 'primary')) +
@@ -1458,6 +1461,7 @@
   const fact = (icon, label, value) =>
     `<div class="flat"><small>${I(icon, 14)}${label}</small>${value}</div>`;
   function client(i) {
+    if (i >= raw.clients.length) return note('Контакт удалён. История визитов сохранена.');
     const p = people[i],
       h = history(i),
       next = ordered().filter((x) => x.person === i);
@@ -1673,6 +1677,9 @@
       host.innerHTML = artMarkup(s.theme, scale, height) + '<div class="paging"></div>';
       const canvas = host.querySelector('.canvas'),
         box = host.querySelector('.daysOut');
+      canvas.dataset.schedule = items
+        .flatMap(([d, times]) => times.map((t) => isoDay(d) + ' ' + t))
+        .join('|');
       const line = entryLine;
 
       function overflow() {
@@ -1753,11 +1760,11 @@
   }
   function poster() {
     const actions = () =>
-      `${compact('pickstart', I('calendar-days', 15) + ' с ' + datesFull[s.start])}${b('preview', 'Предпросмотр', 'action primary tiny', entries().length ? '' : 'disabled')}`;
+      `${compact('pickstart', I('calendar-days', 15) + ' с ' + datesFull[s.start])}${b('preview', I('send', 15) + ' Поделиться', 'action primary tiny', entries().length ? '' : 'disabled')}`;
     return (
       head('Карточка окошек', back(s.from || 'home')) +
       `<div class="sample">${paper()}<div class="pair">${actions()}</div></div>
- <div class="editor-tabs"><div class="peekline" inert aria-hidden="true">${compact('topart', I('arrow-up', 16) + ' Наверх')}${b('preview', 'Просмотр', 'action primary tiny', entries().length ? '' : 'disabled')}<div class="paperhost" aria-hidden="true"></div></div>${segments('section', ['Шаблон', 'Подписи', 'Оформление'], s.section)}</div><div class="editor">${posterControls()}</div>${row('channel', 'Пост в канале', s.post ? 'Открыть публикацию' : 'Настроить публикацию', I('send'))}`
+ <div class="editor-tabs"><div class="peekline" inert aria-hidden="true">${compact('topart', I('arrow-up', 16) + ' Наверх')}${b('preview', 'Поделиться', 'action primary tiny', entries().length ? '' : 'disabled')}<div class="paperhost" aria-hidden="true"></div></div>${segments('section', ['Шаблон', 'Подписи', 'Оформление'], s.section)}</div><div class="editor">${posterControls()}</div>${row('channel', 'Пост в канале', s.post ? 'Открыть публикацию' : 'Настроить публикацию', I('send'))}`
     );
   }
 
@@ -2222,7 +2229,9 @@
   }
   const tags = ['Новый', 'VIP', 'Постоянный', 'Под наблюдением', 'Ограничен'];
   const matchSvc = (i) => (s.order.includes(s.matches[i]) ? s.matches[i] : s.order[0]);
-  const filtered = (p, i) => !s.filter || s.filter === s.tags[i] + 1 || (s.filter === 6 && s.cancels[i] > 0);
+  const filtered = (p, i) =>
+    i < raw.clients.length &&
+    (!s.filter || s.filter === s.tags[i] + 1 || (s.filter === 6 && s.cancels[i] > 0));
   function clientBadges(i) {
     return `<div class="row wraps">${compact('tagclient' + i, tags[s.tags[i]] + ' · Изменить', 'quiet')}${compact('birthday' + i, I('cake', 16) + ' ' + (s.birthdays[i] ? s.birthdays[i].split('-').reverse().slice(0, 2).join('.') : 'День рождения'))}<small>Отмен · ${s.cancels[i]}</small></div>`;
   }
@@ -2983,6 +2992,10 @@
         return;
       case 'connect':
         return commit('connect', { handle: val('handle') }, 'channel', 'Канал подключён');
+      case 'sharecard':
+        return publishLive('native');
+      case 'getcard':
+        return publishLive('self');
       case 'senddemo':
         return publishLive();
       case 'refreshpost':
@@ -3099,13 +3112,13 @@
       act('editpost', 'Редактор окошек', 'bright')
     );
   }
-  async function publishLive() {
-    if (!raw.channel?.id) {
+  async function publishLive(mode = 'channel') {
+    if (mode === 'channel' && !raw.channel?.id) {
       go('channel');
       note('Подключите канал для публикации');
       return;
     }
-    if (!entries().length) return;
+    if (!entries().length) return note('Свободных окошек больше нет. Обновите график.');
     await document.fonts.ready;
     const art = layer.querySelector('.canvas');
     if (!art) return;
@@ -3119,7 +3132,7 @@
     const box = [days.offsetLeft, days.offsetTop, days.offsetWidth, footer.offsetTop - days.offsetTop - 4]
       .map((v) => Math.round(v * k))
       .concat(64, ...colors);
-    if (box[3] < 32) throw new Error('Уменьшите заголовок или размер текста.');
+    if (mode === 'channel' && box[3] < 32) throw new Error('Уменьшите заголовок или размер текста.');
     const opts = {
       pixelRatio: k,
       width: art.offsetWidth,
@@ -3128,7 +3141,39 @@
     };
     const fontsCSS = await htmlToImage.getFontEmbedCSS(art);
     const render = () => htmlToImage.toCanvas(art, { ...opts, fontEmbedCSS: fontsCSS });
+    const snapshot = art.dataset.schedule;
     const first = await render();
+    if (mode !== 'channel') {
+      const result = await api('shareCard', {
+        cover: first.toDataURL('image/jpeg', 0.96),
+        snapshot,
+        title: s.title,
+        contact: s.contact,
+        period: s.period,
+        start: isoDay(s.start),
+        hotOnly: s.hotOnly,
+        toSelf: mode === 'self',
+      });
+      if (mode === 'self') {
+        if (!result.sent) throw new Error('Проверьте чат бота.');
+        close();
+        note('Карточка в личном чате с ботом. Её можно переслать.');
+        return;
+      }
+      if (!layer.contains(art)) return;
+      try {
+        telegram.shareMessage(result.id, (ok) => {
+          if (!layer.contains(art)) return;
+          if (ok) {
+            close();
+            note('Карточка отправлена');
+          } else note('Карточка не отправлена. Можно выбрать чат ещё раз.');
+        });
+      } catch {
+        throw new Error('Выбор чата недоступен. Получите карточку в чате бота и перешлите её.');
+      }
+      return;
+    }
     days.style.visibility = 'hidden';
     let image;
     try {
@@ -3166,9 +3211,6 @@
       labels.push(Math.min(438, Math.ceil(ctx.measureText(str).width + 5)));
       ctx.fillText(str, 450 * (i % 2) + 3, h + 64 + Math.floor(i / 2) * 56 + 29, 436);
     }
-    const snapshot = entries()
-      .flatMap(([d, t]) => t.map((t) => isoDay(d) + ' ' + t))
-      .join('|');
     const { path } = await api('upload', { kind: 'channel', data: out.toDataURL('image/jpeg', 0.97) });
     await api('publish', {
       path,
@@ -4007,24 +4049,31 @@
           go('poster');
         } else draw(false, true);
         break;
-      case 'preview':
+      case 'preview': {
+        const native = !!telegram?.shareMessage && telegram.isVersionAtLeast?.('8.0');
         sheet(
-          'Пост в Telegram',
+          'Поделиться карточкой',
           paper() +
-            '<p>Запись в ' +
-            esc(s.name) +
-            '.</p>' +
-            '<small>В пост попадут обложка и расписание в подписи.</small>' +
-            (raw.channel?.sync
-              ? switcher('auto', 'Автообновление при изменении графика')
-              : '<small>Автообновление на паузе</small>') +
-            act('senddemo', s.post ? 'Обновить пост в канале' : 'Опубликовать в канале', 'primary') +
-            '<small>Канал · ' +
-            esc(raw.channel?.title || 'подключите канал') +
-            '</small>',
+            (native ? act('sharecard', I('send', 18) + ' Поделиться в Telegram', 'primary wide') : '') +
+            act('getcard', I('bot', 18) + ' Получить в чате бота', native ? 'wide' : 'primary wide') +
+            '<small>' +
+            (native
+              ? 'Выберите чат или канал в Telegram либо получите карточку у бота и перешлите её сами.'
+              : 'Бот пришлёт карточку только вам. Её можно переслать в любой чат или канал.') +
+            '</small>' +
+            (raw.channel?.id
+              ? '<h3>Канал · ' +
+                esc(raw.channel.title) +
+                '</h3><small>В пост попадут обложка и расписание в подписи.</small>' +
+                (raw.channel.sync
+                  ? switcher('auto', 'Автообновление при изменении графика')
+                  : '<small>Автообновление на паузе</small>') +
+                act('senddemo', s.post ? 'Обновить пост в канале' : 'Опубликовать в канале', 'wide')
+              : ''),
         );
         showPaper();
         break;
+      }
       case 'add':
         sheet(
           'Добавить время',
