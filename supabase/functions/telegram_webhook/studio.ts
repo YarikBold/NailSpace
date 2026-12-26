@@ -110,7 +110,8 @@ export async function load(user: any, master: boolean, readOnly = false, splitHi
   for (const a of visits) {
     const key = person(a);
     if (!clients.has(key))
-      clients.set(key, { id: key, name: a.client_name, phone: a.phone, contact: a.contact });
+      clients.set(key, { id: key, name: a.client_name, phone: a.phone, contact: a.contact, sourceId: a.id });
+    if (a.status === 'archived') continue;
     a.person = key;
     if (!master) {
       delete a.appointment_photos;
@@ -151,7 +152,7 @@ export async function load(user: any, master: boolean, readOnly = false, splitHi
     pastClients: splitHistory
       ? [...clients.values()].filter((c) => removed.has(c.id)).map((c) => ({ id: c.id, name: c.name }))
       : [],
-    visits,
+    visits: visits.filter((a) => a.status !== 'archived'),
     offers: master
       ? offers
       : offers.map(({ id, status, goal, rate }: any) => ({ id, status, goal, rate, owner: uid })),
@@ -173,6 +174,14 @@ export async function load(user: any, master: boolean, readOnly = false, splitHi
       .map((r: any) => ({ ...r, hasPhoto: r.appointment_photos.some((p: any) => p.kind === 'review') })),
   };
 }
+async function validateCategory(id: unknown) {
+  if (id == null) return;
+  check(
+    isId(id) &&
+      (await result(db.from('services').select('id').eq('id', id).eq('is_active', true).maybeSingle())),
+    'Услуга недоступна. Обновите прайс.',
+  );
+}
 async function upload(p: any, uid: string, master: boolean) {
   check(['wish', 'portfolio', 'file', 'channel'].includes(p.kind) && (master || p.kind === 'wish'));
   const parts = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(p.data);
@@ -187,13 +196,18 @@ async function upload(p: any, uid: string, master: boolean) {
   const folder = p.kind === 'channel' ? 'channel' : uid;
   const path = folder + '/' + crypto.randomUUID() + '.' + (parts[1] === 'jpeg' ? 'jpg' : parts[1]);
   const pub = p.kind === 'portfolio';
+  if (pub) await validateCategory(p.service);
   const storage = db.storage.from(pub ? 'photos' : bucket);
   await result(storage.upload(path, data, { contentType: 'image/' + parts[1] }));
   if (pub)
     await result(
       db
         .from('portfolio_photos')
-        .insert({ file_url: storage.getPublicUrl(path).data.publicUrl, sort_order: Date.now() % 1000000000 }),
+        .insert({
+          service_id: p.service ?? null,
+          file_url: storage.getPublicUrl(path).data.publicUrl,
+          sort_order: Date.now() % 1000000000,
+        }),
     );
   if (p.kind === 'file') {
     check(isId(p.id) && ['before', 'ref', 'after'].includes(p.type));
@@ -499,10 +513,20 @@ async function change(p: any, u: any, m: boolean) {
       return;
     }
     case 'photo':
+      check(isId(p.id));
+      if (!p.remove) {
+        check(p.service !== undefined);
+        await validateCategory(p.service);
+      }
       await result(
         p.remove
           ? db.from('portfolio_photos').delete().eq('id', p.id)
-          : db.from('portfolio_photos').update({ service_id: p.service }).eq('id', p.id),
+          : db
+              .from('portfolio_photos')
+              .update({ service_id: p.service })
+              .eq('id', p.id)
+              .select('id')
+              .single(),
       );
       return;
     case 'moderate':

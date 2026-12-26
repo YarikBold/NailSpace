@@ -17,13 +17,18 @@ const PHOTO_CAPTIONS: Record<string, string> = {
   ref: '📸 Референс (как хочет сделать)',
 };
 
-const SERVICES = [
-  { name: 'Покрытие на свои', price: 600 },
-  { name: 'Наращивание 1–5', price: 750 },
-  { name: 'Наращивание 5–8', price: 900 },
-  { name: 'Коррекция До 5', price: 650 },
-  { name: 'Коррекция 5–8', price: 800 },
-];
+async function activeServices() {
+  const rows = await result(supabase.from('services')
+    .select('id,name,price_min,price_max').eq('is_active',true).order('sort_order').order('created_at'));
+  return rows.map((s: {id:string;name:string;price_min:number;price_max:number|null}) => ({
+    id: s.id, name: s.name, price: s.price_min, key: s.id.replaceAll('-', '').slice(0,20),
+    label: s.name + ' · ' + s.price_min + (s.price_max && s.price_max !== s.price_min ? '–' + s.price_max : '') + ' ₽',
+  }));
+}
+
+async function serviceKeyboard(prefix:string) {
+  return (await activeServices()).map((s: {label:string;key:string}) => [{text:s.label, callback_data:prefix+s.key}]);
+}
 
 const SLOT_TIMES = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00'];
 
@@ -700,7 +705,7 @@ Deno.serve(async (req) => {
         if (!isMaster) {
            if (cb.data === 'cbook_start') {
              await answerCallbackQuery(cb.id, '');
-             const kb = SERVICES.map((s, i) => [{ text: `${s.name} · ${s.price} ₽`, callback_data: `cbook_svc_${i}` }]);
+             const kb = await serviceKeyboard('cbook_svc_');
              await editMessageText(chatId, messageId, '✨ *Выбери услугу:*', kb);
              return json({ success: true });
            }
@@ -710,17 +715,23 @@ Deno.serve(async (req) => {
              if (past && past.length > 0) {
                 // Вместо прямого выбора дня, сохраняем данные и кидаем на выбор услуги
                 await supabase.from('bot_pending_booking').upsert({ chat_id: String(chatId), client_name: past[0].client_name, step: 'repeat_svc' });
-                const kb = SERVICES.map((s, i) => [{ text: `${s.name} · ${s.price} ₽`, callback_data: `cbook_svc_${i}` }]);
+                const kb = await serviceKeyboard('cbook_svc_');
                 await editMessageText(chatId, messageId, '🔄 *Повторная запись*\n\n✨ *Выбери услугу:*', kb);
              } else {
-                const kb = SERVICES.map((s, i) => [{ text: `${s.name} · ${s.price} ₽`, callback_data: `cbook_svc_${i}` }]);
+                const kb = await serviceKeyboard('cbook_svc_');
                 await editMessageText(chatId, messageId, '✨ *Выбери услугу:*', kb);
              }
              return json({ success: true });
            }
            if (cb.data.startsWith('cbook_svc_')) {
-             const idx = Number(cb.data.split('_')[2]);
-             await supabase.from('bot_pending_booking').upsert({ chat_id: String(chatId), service_idx: idx });
+             const key = cb.data.slice('cbook_svc_'.length);
+             const svc = (await activeServices()).find((v:{key:string})=>v.key===key);
+             if (!svc) {
+               await answerCallbackQuery(cb.id, 'Прайс обновился. Выберите услугу заново.');
+               await editMessageText(chatId, messageId, 'Услуги', await serviceKeyboard('cbook_svc_'));
+               return json({success:true});
+             }
+             await result(supabase.from('bot_pending_booking').upsert({chat_id:String(chatId),service_id:svc.id}));
              await answerCallbackQuery(cb.id, '');
              const days = await buildClientDays();
              await editMessageText(chatId, messageId, days.text, days.keyboard);
@@ -1032,15 +1043,14 @@ Deno.serve(async (req) => {
         // Смена услуги: показать список
         if (action === 'es') {
           await answerCallbackQuery(cb.id, '');
-          const kb = SERVICES.map((s, i) => [{ text: `${s.name} · ${s.price} ₽`, callback_data: `esk_${appointmentId}_${i}` }]);
+          const kb = await serviceKeyboard('esk_'+appointmentId+'_');
           kb.push([{ text: '⬅ Назад', callback_data: `edit_${appointmentId}` }]);
           await editMessageText(chatId, messageId, '✨ *Выбери новую услугу:*', kb);
           return json({ success: true });
         }
         // Смена услуги: подтвердить
         if (action === 'esk') {
-          const idx = Number(parts[2]);
-          const svc = SERVICES[idx];
+          const svc = (await activeServices()).find((v:{key:string})=>v.key===parts[2]);
           if (!svc) { await answerCallbackQuery(cb.id, 'Ошибка'); return json({ success: true }); }
           await supabase.from('appointments').update({ service: svc.name + ` (Стоимость: ${svc.price} ₽)`, price: svc.price }).eq('id', appointmentId);
           await answerCallbackQuery(cb.id, `✅ Услуга → ${svc.name}`);
@@ -1169,9 +1179,13 @@ Deno.serve(async (req) => {
 
 /* ================= HELPERS ================= */
 
-async function finishChatBooking(chatId: string, pending: { slot_id: string; service_idx: number; client_name: string }, phone: string, username?: string) {
-  const service = SERVICES[pending.service_idx];
-  if (!service || !(await setting('payment') || paymentSettings())) {
+async function finishChatBooking(chatId: string, pending: { slot_id: string; service_id: string | null; client_name: string }, phone: string, username?: string) {
+  const service = (await activeServices()).find((v:{id:string})=>v.id===pending.service_id);
+  if (!service) {
+    await tg('sendMessage',{chat_id:chatId,text:'Прайс обновился. Выберите услугу ещё раз.',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book')]]}});
+    return;
+  }
+  if (!(await setting('payment') || paymentSettings())) {
     await tg('sendMessage', { chat_id: chatId, text: 'Предоплата временно недоступна. Напиши мастеру.', reply_markup: { remove_keyboard: true } });
     return;
   }
