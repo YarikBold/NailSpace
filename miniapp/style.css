@@ -206,7 +206,6 @@
   flex: none;
 }
 #ns-content {
-  height: 650px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -464,15 +463,14 @@
   color: var(--pale);
 }
 #ns-app nav {
-  position: relative;
+  position: absolute;
+  z-index: 1;
+  bottom: var(--dock-gap);
+  inset-inline: 0;
+  margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(var(--n), 1fr);
-  background: color-mix(in srgb, var(--raised) 94%, transparent);
-  box-shadow:
-    0 5px 25px #0006,
-    inset 0 1px 0 #ffffff25;
-  border: 1px solid #ffffff0d;
-  margin: 4px 20px 16px;
+  border: 1px solid #ffffff1a;
   padding: 5px;
   border-radius: 60px;
   isolation: isolate;
@@ -513,7 +511,7 @@
 #ns-app .sheet {
   background: var(--panel);
   border-radius: 28px 28px 0 0;
-  padding: 16px 18px 24px;
+  padding: 16px 18px calc(24px + var(--inset-bottom));
   max-height: 92%;
   overflow: auto;
   width: 100%;
@@ -529,7 +527,7 @@
 #ns-tip:not(:empty) {
   pointer-events: none;
   position: absolute;
-  bottom: 93px;
+  bottom: var(--dock-clearance);
   left: 8%;
   width: 84%;
   padding: 13px;
@@ -700,10 +698,6 @@
   }
   #ns-app .days button {
     border-radius: 12px;
-  }
-  #ns-app nav {
-    margin-left: 10px;
-    margin-right: 10px;
   }
   #ns-app .work button {
     padding: 10px 8px;
@@ -1314,7 +1308,7 @@
 }
 @container (max-width:365px) {
   #ns-app .sheet {
-    padding: 12px;
+    padding: 12px 12px calc(12px + var(--inset-bottom));
   }
   #ns-app .cashrow {
     gap: 7px;
@@ -1991,8 +1985,6 @@
   padding-block: 9px;
 }
 #ns-app [data-screen='times'] button[data-go='detailsstep']:enabled {
-  position: sticky;
-  bottom: 0;
   box-shadow: 0 6px 16px #0c0e1499;
 }
 #ns-app [data-screen='transfer'] .action.wide {
@@ -2109,12 +2101,15 @@
 }
 #ns-app nav {
   max-width: 330px;
-  margin: 5px auto 15px;
-  width: calc(100% - 34px);
-  background: var(--panel);
+  width: calc(100% - 52px);
+  background:
+    linear-gradient(160deg, #ffffff0a, transparent 55%), color-mix(in srgb, var(--panel) 91%, transparent);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
   box-shadow:
-    0 6px 25px #0007,
-    inset 0 1px 0 #ffffff22;
+    0 7px 21px #0005,
+    0 2px 6px #0003,
+    inset 0 1px 0 #ffffff24;
 }
 #ns-app nav[data-kind='1'] {
   max-width: 265px;
@@ -2140,7 +2135,7 @@
   border-radius: 40px;
   position: relative;
   justify-content: center;
-  min-height: 53px;
+  min-height: 49px;
   gap: 0;
   transition:
     color 0.18s,
@@ -2271,7 +2266,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  bottom: 89px;
+  bottom: var(--dock-clearance);
   left: 13px;
   right: 13px;
   background: var(--panel);
@@ -2304,19 +2299,7 @@
   flex-shrink: 0;
 }
 #ns-app #ns-content.has-total {
-  height: 570px;
-  margin-bottom: 80px;
-  padding-bottom: 15px;
-  scroll-padding-bottom: 15px;
-}
-#ns-app #ns-content.has-total + div {
-  margin: 0;
-}
-#ns-app:has(.has-total) nav {
-  margin-top: 85px;
-}
-#ns-app #ns-content.has-total {
-  margin-bottom: 0;
+  --clearance: calc(var(--dock-clearance) + 82px);
 }
 #ns-app #ns-content[data-screen='profile'] > section {
   gap: 9px;
@@ -2535,7 +2518,7 @@
 }
 @container (max-width:365px) {
   #ns-app nav {
-    width: calc(100% - 18px);
+    width: calc(100% - 34px);
   }
   #ns-app .price-line {
     min-height: 66px;
@@ -2632,6 +2615,7 @@
 }
 #ns-app .peekline {
   overflow: hidden;
+  height: 95px;
   max-height: 0;
   opacity: 0;
   display: flex;
@@ -2656,11 +2640,16 @@
   font-size: 12px;
 }
 #ns-app .editor-tabs.peeking .peekline {
-  max-height: 100px;
+  max-height: 95px;
   opacity: 1;
   padding-bottom: 7px;
 }
+/* Expanding the sticky preview must not push the end of the editor below the dock. */
+#ns-app .editor-tabs {
+  transition: margin-bottom 0.32s cubic-bezier(0.15, 0.83, 0.26, 1);
+}
 #ns-app .editor-tabs.peeking {
+  margin-bottom: -95px;
   box-shadow: 0 12px 22px #08091166;
 }
 #ns-app .lookbook {
@@ -3135,18 +3124,26 @@
   height: 41px;
 }
 #ns-app .poster-range {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
 }
 #ns-app .poster-range input[type='range'] {
   accent-color: var(--blue);
   padding: 0;
-  min-height: 30px;
+  min-height: 32px;
 }
 #ns-app .poster-range label {
-  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#ns-app .poster-range label:has([data-range='left']),
+#ns-app .poster-range small {
+  grid-column: 1/-1;
+}
+#ns-app .poster-range label:has([data-range='left']) {
+  grid-row: 3;
 }
 #ns-app .focus-note {
   font-size: 12px;
@@ -3450,9 +3447,9 @@
 }
 #ns-app .heatfoot {
   position: sticky;
-  bottom: -24px;
+  bottom: calc(-24px - var(--inset-bottom));
   background: var(--panel);
-  padding: 10px 0 15px;
+  padding: 10px 0 calc(15px + var(--inset-bottom));
   display: grid;
   gap: 7px;
   z-index: 3;
@@ -3880,7 +3877,7 @@ body {
 body {
   --inset-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
   --inset-bottom: max(var(--tg-safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
-  padding: var(--inset-top) 0 var(--inset-bottom);
+  padding: var(--inset-top) 0 0;
   box-sizing: border-box;
 }
 #ns-demo {
@@ -3895,14 +3892,24 @@ body {
   border-radius: 0;
   box-shadow: none;
 }
-#ns-app #ns-content,
-#ns-app #ns-content.has-total {
+#ns-app {
+  --dock-gap: max(clamp(8px, 2vh, 16px), var(--inset-bottom));
+  --dock-clearance: calc(var(--dock-gap) + 61px + 14px);
+}
+#ns-app #ns-content {
+  --clearance: var(--dock-clearance);
   flex: 1;
   min-height: 0;
-  height: auto;
+  isolation: isolate;
+  padding-bottom: var(--clearance);
+  scroll-padding-bottom: var(--clearance);
 }
-#ns-app nav {
-  flex-shrink: 0;
+#ns-app #ns-content[data-screen='settings'] {
+  scroll-padding-top: 72px;
+}
+
+#ns-app #ns-total.ready + #ns-tip:not(:empty) {
+  bottom: calc(var(--dock-clearance) + 82px);
 }
 #ns-app nav:empty,
 #ns-switch:empty {
@@ -3912,7 +3919,7 @@ body {
   position: absolute;
   z-index: 9;
   right: 5px;
-  bottom: 80px;
+  bottom: calc(76px + var(--inset-bottom));
   background: var(--studio-accent, #306beb);
   color: white;
 }
@@ -3958,10 +3965,33 @@ body {
 #ns-app .sheet input[type='file'] {
   font-size: 12px;
 }
-#ns-app [data-screen='settings'] .wide {
+#ns-app .appearance-head {
   position: sticky;
-  bottom: 5px;
-  box-shadow: 0 6px 16px #0005;
+  top: -18px;
+  margin-top: -18px;
+  padding: 14px 0 8px;
+  z-index: 1;
+  background: color-mix(in srgb, var(--floor) 91%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+#ns-app .appearance-head h1 {
+  font-size: clamp(18px, 5.6vw, 24px);
+  flex: 1;
+}
+#ns-app .appearance-head .action {
+  min-height: 40px;
+  padding-inline: 14px;
+}
+@container (max-width:365px) {
+  #ns-app .appearance-head {
+    top: -14px;
+    margin-top: -14px;
+    gap: 7px;
+  }
+  #ns-app .appearance-head .action {
+    padding-inline: 10px;
+  }
 }
 #ns-app .switch input {
   -webkit-appearance: none;
@@ -4735,7 +4765,7 @@ body:has(#ns-splash:not(.leaving)) {
   isolation: isolate;
   overflow: hidden;
 }
-#ns-app .ornament {
+#ns-app svg.ornament {
   position: absolute;
   top: 0;
   right: 3%;
@@ -4857,5 +4887,100 @@ body:has(#ns-splash:not(.leaving)) {
     right: 5px;
     width: 16px;
     height: 16px;
+  }
+}
+
+/* Decorative layers sit behind the scroll area and never receive pointer events. */
+#ns-app[data-season='1'] {
+  --festive: #c3eaff;
+  --twinkle: #ffdfa0;
+}
+#ns-app[data-season='2'] {
+  --festive: #caa1ff;
+  --twinkle: #ffc678;
+}
+#ns-app[data-season='3'] {
+  --festive: #ffc163;
+  --twinkle: #ff8766;
+}
+#ns-app #ns-scenery {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+  user-select: none;
+  background:
+    radial-gradient(
+      ellipse 75% 45% at 105% -5%,
+      color-mix(in srgb, var(--festive) 12%, transparent),
+      transparent
+    ),
+    radial-gradient(ellipse 55% 40% at 0% 85%, color-mix(in srgb, var(--blue) 16%, transparent), transparent);
+}
+#ns-scenery svg {
+  position: absolute;
+  translate: -50% -50%;
+  color: var(--festive);
+  opacity: 0.33;
+}
+#ns-scenery svg:nth-child(3n + 2) {
+  color: var(--twinkle);
+  opacity: 0.48;
+}
+#ns-scenery svg:nth-child(n + 13) {
+  opacity: 0.24;
+}
+#ns-app #ns-scenery svg.snow-dust {
+  inset: 0;
+  translate: none;
+  opacity: 0.5;
+  color: #f2faff;
+  animation: none;
+}
+
+#ns-app nav :is(.festive-badge, .festive-twin) {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 1px 2px #0005);
+}
+#ns-app nav .festive-badge {
+  width: 43px;
+  top: -8px;
+  left: -4px;
+  z-index: 1;
+}
+#ns-app nav .festive-twin {
+  width: 21px;
+  right: 6px;
+  top: -3px;
+  rotate: 19deg;
+  color: var(--festive);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ns-app:not(.still) #ns-scenery svg:not(.snow-dust) {
+    animation: festive-float 9s ease-in-out infinite alternate;
+  }
+  #ns-app:not(.still) nav .festive-twin {
+    animation: festive-shimmer 4s ease-in-out infinite alternate;
+  }
+}
+@keyframes festive-float {
+  from {
+    transform: translateY(-8px) rotate(-12deg);
+  }
+  to {
+    transform: translateY(12px) rotate(13deg);
+  }
+}
+@keyframes festive-shimmer {
+  from {
+    transform: rotate(-8deg) scale(0.93);
+    opacity: 0.79;
+  }
+  to {
+    transform: rotate(12deg) scale(1.05);
+    opacity: 1;
   }
 }

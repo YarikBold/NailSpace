@@ -1199,13 +1199,18 @@
       0,
       tabs.findIndex((a) => a[0] === page),
     );
-    const fresh = nav.dataset.kind !== String(s.role) || nav.dataset.avatar !== String(s.cover);
+    const fresh =
+      nav.dataset.kind !== String(s.role) ||
+      nav.dataset.avatar !== String(s.cover) ||
+      nav.dataset.season !== String(s.season);
     const old = Number(nav.style.getPropertyValue('--i'));
     if (fresh) {
       nav.dataset.kind = s.role;
       nav.dataset.avatar = s.cover;
+      nav.dataset.season = String(s.season);
       nav.style.setProperty('--n', tabs.length);
       nav.innerHTML =
+        seasonalBadge(s.season) +
         '<span class="pill" aria-hidden="true"></span>' +
         tabs
           .map(([a, i, l]) =>
@@ -1976,13 +1981,99 @@
  <div class="pair">${act('heattoday', I('zap', 17) + ' Горячие окна', 'fire')}${act('loyalty', I('gift', 17) + ' Лояльность')}</div>`;
   }
   const seasons = ['Без декора', 'Новый год', 'Хэллоуин', '1 сентября'];
+  // Inline symbols stay outside the canvas used for exporting availability cards.
+  const festiveStar = '<path fill="currentColor" d="M0-12Q1-1 9 0Q1 1 0 12Q-1 1-9 0Q-1-1 0-12"/>';
+  const festiveLeaf =
+    '<path d="M0 16L-13 18 -10 12 -23 2 -17 0 -19 -9 -9 -5 -11 -19 -5 -16 0 -26 5 -16 11 -19 9 -5 19 -9 17 0 23 2 10 12 13 18Z"/><path d="M0 24V-13M0 9L12 1M0 9L-12 1" stroke="#fff1cd" opacity=".8" fill="none" stroke-width="1.5"/>';
+  const seasonalMarks = [
+    '',
+    `<g stroke="currentColor" stroke-width="1.45" stroke-linecap="round" fill="none">${[0, 60, 120, 180, 240, 300].map((a) => `<path transform="rotate(${a})" d="M0 0V-13M-4 -10L0 -6 4 -10"/>`).join('')}</g>`,
+    '<path fill="currentColor" d="M-15 -6Q-8 -7 -3 -1L-2 -5L0 -3 2 -5 3 -1Q8 -7 15 -6Q11 -4 11 2Q5 0 0 8Q-5 0 -11 2Q-11 -4 -15 -6"/>',
+    `<g transform="scale(.56)" fill="currentColor">${festiveLeaf}</g>`,
+  ];
+  function seasonalBadge(kind) {
+    if (!kind) return '';
+    const badges = [
+      '',
+      `<g transform="rotate(-16 21 20)">
+       <path fill="#115849" d="M4 23Q12 11 25 15L39 10L32 18 42 17Q35 24 24 23L13 30 14 25Z"/>
+       <g fill="none" stroke="#8bd4ac" stroke-width="1.5" stroke-linecap="round"><path d="M9 22L37 15M18 20L11 14M22 19L16 11M29 17L26 12M25 19L34 21M20 20L25 25M15 22L16 28"/></g>
+       <path d="M4 23Q14 15 24 18T40 13" fill="none" stroke="#fff7df" stroke-width="2.8" stroke-linecap="round"/>
+       <circle cx="11" cy="21" r="5" fill="#ca3e60"/><circle cx="19" cy="25" r="5" fill="#ee5455"/><circle cx="17" cy="16" r="5" fill="#efb343"/>
+       <g fill="#fff5c9"><circle cx="15.5" cy="14.5" r="1.6"/><circle cx="9.5" cy="19.5" r="1.2"/><circle cx="18" cy="23" r="1.4"/></g>
+       </g>`,
+      `<g transform="rotate(-18 20 20)">
+        <path d="M19 15Q19 7 26 6" fill="none" stroke="#98c068" stroke-width="3.7" stroke-linecap="round"/>
+        <ellipse cx="20" cy="22" rx="15" ry="11" fill="#e36b24"/><ellipse cx="20" cy="22" rx="11" ry="12" fill="#ff9031"/><ellipse cx="20" cy="22" rx="6" ry="12" fill="#ffb747"/>
+        <path fill="#482043" d="M10 19L17 21Q11 26 10 19M30 19L23 21Q29 26 30 19M12 25Q15 27 17 26V28H20V26Q25 27 28 25Q21 36 12 25"/>
+        <path fill="#98c068" d="M19 11Q12 13 10 6Q17 5 19 11"/>
+       </g>`,
+      `<g transform="translate(30 19) rotate(23) scale(.5)" fill="#e98936">${festiveLeaf}</g>
+        <g transform="translate(5 29) rotate(-44)">
+        <rect x="4" y="-4.5" width="31" height="9" rx="2.5" fill="#ffaf32"/>
+        <path d="M5-4.5L-3 0L5 4.5" fill="#ffe5b6"/><path d="M0-2L-3 0L0 2Z" fill="#493752"/>
+        <path d="M6-2H27" stroke="#fff099" stroke-width="2"/><path d="M6 3H27" stroke="#e37527" stroke-width="2.5"/>
+        <rect x="28" y="-4.5" width="8" height="9" rx="2" fill="#ff8792"/><rect x="25" y="-4.5" width="4.5" height="9" fill="#e5edf8"/></g>`,
+    ];
+    return `<svg aria-hidden="true" viewBox="0 0 48 38" class="festive-badge">${badges[kind]}<g transform="translate(39 8) scale(.45)" color="#fff4c2">${festiveStar}</g></svg>
+    <svg aria-hidden="true" viewBox="-16 -16 32 32" class="festive-twin">${seasonalMarks[kind]}</svg>`;
+  }
+  function paintSeason() {
+    const kind = s.season;
+    if (app.dataset.season === String(kind)) return;
+    app.dataset.season = kind;
+    $('#ns-scenery')?.remove();
+    if (!kind) return;
+    const marks = [
+      [4, 12, 21, -20],
+      [82, 4, 13, 16],
+      [97, 23, 20, 18],
+      [2, 32, 13, 24],
+      [67, 37, 11, 0],
+      [96, 48, 26, -13],
+      [3, 56, 24, 21],
+      [14, 69, 14, -27],
+      [97.5, 73, 17, 16],
+      [69, 82, 24, -15],
+      [3, 88, 16, 19],
+      [93, 96, 24, 8],
+      [36, 15, 12, 17],
+      [29, 48, 18, -22],
+      [77, 63, 12, 10],
+      [45, 95, 14, -12],
+      [2, 19, 10, 9],
+      [98, 60, 10, -16],
+      [2.4, 79, 12, 0],
+      [96, 34, 11, 12],
+    ];
+    const field = document.createElement('div');
+    field.id = 'ns-scenery';
+    field.setAttribute('aria-hidden', 'true');
+    field.innerHTML = marks
+      .map(
+        ([x, y, size, angle], i) =>
+          `<svg viewBox="-16 -16 32 32" style="left:${x}%;top:${y}%;width:${size}px;rotate:${angle}deg;animation-delay:-${i * 1.7}s">${size < 15 ? festiveStar : seasonalMarks[kind]}</svg>`,
+      )
+      .join('');
+    if (kind === 1) {
+      // A single, sparse layer of snow between the floating decorations.
+      field.insertAdjacentHTML(
+        'beforeend',
+        `<svg class="snow-dust" width="100%" height="100%">${Array.from(
+          { length: 82 },
+          (_, i) =>
+            `<circle cx="${(i * 47) % 101}%" cy="${(i * 71 + i * i * 3) % 103}%" r="${0.55 + (i % 4) * 0.28}" fill="currentColor" opacity="${0.3 + (i % 5) * 0.12}"/>`,
+        ).join('')}</svg>`,
+      );
+    }
+    app.insertBefore(field, body);
+  }
   function ornament(kind = s.season) {
     if (!kind) return '';
     const star = '<path d="M0 -5Q.6 -.6 4 0Q.6 .6 0 5Q-.6 .6 -4 0Q-.6 -.6 0 -5" fill="#fff3cd"/>';
     const bat =
       '<path fill="#331b40" stroke="#f8c9ff" stroke-width="1.1" stroke-opacity=".69" d="M-20 -6Q-10 -7 -3 -1L-2 -5L0 -3 2 -5 3 -1Q10 -7 20 -6Q14 -4 14 2Q5 0 0 8Q-5 0 -14 2Q-14 -4 -20 -6"/>';
-    const leaf =
-      '<path d="M0 16L-13 18 -10 12 -23 2 -17 0 -19 -9 -9 -5 -11 -19 -5 -16 0 -26 5 -16 11 -19 9 -5 19 -9 17 0 23 2 10 12 13 18Z"/><path d="M0 24V-13M0 9L12 1M0 9L-12 1" stroke="#fff1cd" opacity=".8" fill="none" stroke-width="1.5"/>';
+    const leaf = festiveLeaf;
     const motif = [
       '',
       `<g stroke="#fff1ce" fill="none"><path d="M47 0V22M87 0V42"/><rect x="43" y="21" width="8" height="6" rx="2"/><circle cx="47" cy="44" r="18" fill="#fff" fill-opacity=".09"/>
@@ -1995,7 +2086,7 @@
   }
   function settings() {
     return (
-      head('Внешний вид', back('profile')) +
+      `<header class="appearance-head between">${back('profile')}<h1>Внешний вид</h1>${act('saveappearance', 'Сохранить', 'primary tiny')}</header>` +
       `<div class="surface stack">${wave}${ornament()}<span class="eyebrow">NAILSPACE</span><h2>${esc(s.name)}</h2><span>${skins[s.skin][0]}</span></div>` +
       sub('Тема студии') +
       '<div class="pair">' +
@@ -2031,7 +2122,6 @@
       segments('rounding', ['Мягкие', 'Обычные', 'Круглые'], [14, 24, 30].indexOf(s.radius || 24)) +
       switcher('motion', 'Плавные переходы') +
       switcher('haptic', 'Тактильный отклик') +
-      act('saveappearance', 'Сохранить оформление', 'primary wide') +
       '<small>Тема общая для мастера и клиентов. Отклик доступен на поддерживаемых устройствах.</small>'
     );
   }
@@ -2204,7 +2294,7 @@
     let y = e.clientY,
       bb = body.getBoundingClientRect();
     if (y < bb.top + 55) body.scrollTop -= 10;
-    if (y > bb.bottom - 55) body.scrollTop += 10;
+    if (y > Math.min(bb.bottom, nav.getBoundingClientRect().top) - 55) body.scrollTop += 10;
     g.dest = null;
     for (let r of body.querySelectorAll('[data-event]')) {
       let rect = r.getBoundingClientRect(),
@@ -4081,6 +4171,10 @@
       case 'pick':
         s.target = num;
         draw(false, true);
+        body.querySelector('[data-go="detailsstep"]')?.scrollIntoView({
+          block: 'nearest',
+          behavior: reduced() ? 'instant' : 'smooth',
+        });
         break;
       case 'detailsstep':
         if (s.slots[s.target] && fits(s.slots[s.target], s.sel)) go('check');
@@ -4751,6 +4845,7 @@
     app.style.setProperty('--blue', s.skin ? skins[s.skin][1] : preset.accent);
     app.style.setProperty('--r', (s.radius || preset.radius) + 'px');
     app.classList.toggle('still', !s.motion);
+    paintSeason();
     app.style.setProperty('--panel', skins[s.skin][2]);
     const floor = skins[s.skin][3];
     app.style.setProperty('--floor', floor);
