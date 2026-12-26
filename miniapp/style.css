@@ -4071,6 +4071,9 @@ body {
 }
 
 /* Brand entrance stays independent of network and Telegram SDK startup. */
+body:has(#ns-splash:not(.leaving)) {
+  background: #000;
+}
 #ns-splash {
   position: absolute;
   inset: 0;
@@ -4078,7 +4081,7 @@ body {
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: #2d0136;
+  background: #000;
   transition: opacity 0.32s ease;
 }
 #ns-splash.leaving {
@@ -4087,20 +4090,29 @@ body {
 }
 #ns-splash .signature {
   position: relative;
-  width: min(64%, 36vh, 300px);
+  width: min(57%, 34vh, 254px);
   aspect-ratio: 1;
   margin-bottom: 5vh;
-  mask-image: radial-gradient(closest-side, #000 95%, transparent 100%);
-  mask-image:
-    linear-gradient(to right, transparent, #000 10% 90%, transparent),
-    linear-gradient(transparent, #000 12% 88%, transparent);
-  mask-composite: intersect;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #2d0136;
+  box-shadow:
+    -9px -6px 40px #893fbe26,
+    12px 14px 52px #bd438a2b,
+    0 0 16px #ab60e11a;
+}
+#ns-splash .signature::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #e6b7ff26;
 }
 #ns-splash .signature > * {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: 6%;
+  width: 88%;
+  height: 88%;
   background: url('./signature.webp') center/contain no-repeat;
 }
 #ns-splash .signature img {
