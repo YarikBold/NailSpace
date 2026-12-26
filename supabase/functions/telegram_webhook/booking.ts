@@ -1,4 +1,4 @@
-import { prefs, push, setting, windowData } from './common.ts'
+import { bucket, prefs, push, setting, windowData } from './common.ts'
 import { BOT_TOKEN, MASTER_CHAT_ID, SUPABASE_URL, corsHeaders, json, supabase, tg, validateInitData } from './telegram.ts';
 
 const address = Deno.env.get('NAILSPACE_ADDRESS')?.trim();
@@ -311,25 +311,12 @@ export async function confirmAttendance(id: string, chatId: string, version: str
   return true;
 }
 
-export async function requestReview(id: string, chatId: string) {
-  if((await prefs(chatId)).on?.[5]===false)return false;
-  const result = await tg('sendMessage', {
-    chat_id: chatId,
-    text: '💅 Как прошёл визит? Поставь оценку от 1 до 5. По желанию добавь текст или фото в публичный отзыв.',
-    reply_markup: { inline_keyboard: [
-      [1, 2, 3, 4, 5].map(rating => ({ text: `${rating} ⭐`, callback_data: `creview_star_${rating}_${id}` })),
-    ] },
-  });
-  return Boolean(result?.ok);
-}
-
 export async function reviewEligibility(id: string, chatId: string) {
   if (!uuid.test(id)) return false;
-  const { data, error } = await supabase.from('appointments')
-    .select('status, slots!inner(slot_time)').eq('id', id).eq('chat_id', chatId)
-    .is('review_published_at', null).not('review_approved', 'is', false).in('status', ['completed', 'confirmed']).maybeSingle();
+  const { data, error } = await supabase.from('ns_reviewable').select('id')
+    .eq('id', id).eq('chat_id', chatId).maybeSingle();
   if (error) throw error;
-  return Boolean(data && (data.status === 'completed' || Date.parse(slotTime(data)) <= Date.now() - 3 * 3_600_000));
+  return !!data;
 }
 
 export async function publishReview(id: string, chatId: string, rating: number, text?: string, photo?: string) {
@@ -347,6 +334,11 @@ export async function reviewPhoto(id: string) {
   const { data } = await supabase.from('appointment_photos').select('file_id, appointments!inner(review_approved)')
     .eq('appointment_id', id).eq('kind', 'review').eq('appointments.review_approved', true).limit(1).maybeSingle();
   if (!data) return new Response(null, { status: 404 });
+  if (/^reviews\/[a-f0-9-]+\.(jpg|png|webp)$/.test(data.file_id)) {
+    const file = await supabase.storage.from(bucket).download(data.file_id);
+    if (!file.data) return new Response(null, {status:404});
+    return new Response(file.data,{headers:{...corsHeaders,'Content-Type':file.data.type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
   const info = await tg('getFile', { file_id: data.file_id });
   if (!info?.result?.file_path) return new Response(null, { status: 404 });
   const image = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.result.file_path}`);
@@ -430,21 +422,18 @@ export async function bookingApi(update: any) {
   if (action === 'client_bookings') {
     await expireHolds();
     const now = new Date();
-    const reviewBefore = new Date(now.getTime() - 3 * 3_600_000).toISOString();
     const fields = 'id, service, price, status, prepayment_amount, payment_expires_at, payment_submitted_at, ns_payment, slots!inner(slot_time)';
     const [active, past] = await Promise.all([
       supabase.from('appointments').select(fields).eq('chat_id', chatId).in('status', activeStates)
         .gt('slots.slot_time', now.toISOString()).order('slots(slot_time)').limit(50),
-      supabase.from('appointments').select('id, service, status, review_rating, review_text, slots!inner(slot_time)').eq('chat_id', chatId)
-        .is('review_published_at', null).not('review_approved', 'is', false)
-        .in('status', ['completed', 'confirmed'])
-        .lte('slots.slot_time', now.toISOString()).order('slots(slot_time)', { ascending: false }).limit(50),
+      supabase.from('ns_reviewable').select('id,service,review_rating,review_text,slot_time')
+        .eq('chat_id',chatId).order('slot_time',{ascending:false}).limit(50),
     ]);
     if (active.error || past.error) throw active.error || past.error;
     return json({
       bookings: active.data.map(({ ns_payment, ...row }) => ({ ...row, slotTime: slotTime(row) })),
-      reviewable: past.data.filter(row => row.status === 'completed' || slotTime(row) <= reviewBefore)
-        .map(row => ({ id: row.id, service: row.service, slotTime: slotTime(row), rating: row.review_rating, text: row.review_text })),
+      reviewable: past.data
+        .map(row => ({ id: row.id, service: row.service, slotTime: row.slot_time, rating: row.review_rating, text: row.review_text })),
       payment: active.data.some(row => row.status === 'awaiting_payment') ?
         (active.data.find(row => row.status === 'awaiting_payment')?.ns_payment || await setting('payment') || paymentSettings()) : null,
     });

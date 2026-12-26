@@ -146,6 +146,7 @@
       s.favThemes = data.styles.favThemes || [];
     }
     s.quiet[s.role] = prefs.quiet ?? true;
+    if (!s.role) s.cashReminder = prefs.cashReminder !== false;
     s.announcements = prefs.announcements !== false;
     s.notices[s.role] = prefs.on || [true, true, true, true, true, true];
     s.lead[s.role] = prefs.lead || 60;
@@ -375,7 +376,35 @@
       return;
     }
     await refresh(true);
+    const params = new URLSearchParams(location.search);
+    const screen = params.get('screen'),
+      appointment = params.get('visit');
+    if (s.role && screen === 'feedback') {
+      feedbackId = appointment;
+      s.page = 'feedback';
+    }
+    if (!s.role && screen === 'checkout') s.page = 'home';
     draw(false);
+    if (!s.role && screen === 'checkout') {
+      const a = raw.visits.find((a) => a.id === appointment);
+      const n = s.slots.findIndex((x) => x.appointment === appointment);
+      if (a?.status === 'confirmed' && a.slot_id === params.get('slot') && n >= 0) visit(s.slots[n]);
+      else if (a?.status === 'completed')
+        sheet(
+          'Визит уже в кассе',
+          '<p>' +
+            esc(a.service) +
+            ' · ' +
+            money(Number(a.price)) +
+            '</p>' +
+            act('cash', 'Открыть кассу', 'primary'),
+        );
+      else
+        sheet(
+          'Запись изменилась',
+          '<p>Запись перенесена или больше недоступна.</p>' + act('calendar', 'К графику', 'primary'),
+        );
+    }
   }
 
   const dateOf = (d) => new Date(year, month - 1, date + d, 12);
@@ -1462,12 +1491,7 @@
       previous
         .filter((x) => {
           const a = raw.visits.find((v) => v.id === x.appointment);
-          return (
-            a.status === 'confirmed' &&
-            !a.review_published_at &&
-            a.review_approved !== false &&
-            Date.parse(a.slots.slot_time) + 10800000 <= Date.now()
-          );
+          return canReview(a);
         })
         .map((x) =>
           act(
@@ -1527,7 +1551,7 @@
        : d.status === 'hold'
          ? act('cancel' + n, 'Снять бронь', 'danger')
          : ''
-     : `${s.role ? '' : `<div class="trio">${['До', 'Образец', 'После'].map((l, k) => b(['original', 'ref', 'after'][k] + n, files[k] != null ? img(files[k], 'thumb') + l : I('image-plus', 16) + ' ' + l, 'action tiny')).join('')}</div>` + (x.pending ? act('confirm' + n, 'Подтвердить запись', 'primary') : act('pay' + n, I('wallet', 18) + ' Завершить и в кассу', 'primary'))}
+     : `${s.role ? '' : `<div class="trio">${['До', 'Образец', 'После'].map((l, k) => b(['original', 'ref', 'after'][k] + n, files[k] != null ? img(files[k], 'thumb') + l : I('image-plus', 16) + ' ' + l, 'action tiny')).join('')}</div>` + (x.pending ? act('confirm' + n, 'Подтвердить запись', 'primary') : act('pay' + n, I('wallet', 18) + ' Занести в кассу', 'primary'))}
  <div class="${s.role ? 'stack' : 'pair'}">${s.role ? '' : act('move' + n, 'Перенести')}${act('cancel' + n, 'Отменить', 'danger')}</div>`
  }`,
     );
@@ -1543,6 +1567,52 @@
   }
   const back = (a) => b(a, I('arrow-left', 21), 'round', 'aria-label="Назад"');
   const hiddenReviewIds = [];
+  let feedbackId = null,
+    reviewScore = 0,
+    reviewImage = '';
+  const labelsForScore = ['Нажмите на звезду', 'Очень плохо', 'Плохо', 'Нормально', 'Хорошо', 'Отлично'];
+  const canReview = (a) =>
+    a &&
+    !a.review_published_at &&
+    a.review_approved !== false &&
+    (a.status === 'completed' ||
+      (a.status === 'confirmed' &&
+        Date.parse(a.slots.slot_time) + (a.ns_minutes || 150) * 60000 <= Date.now()));
+  function clearReviewImage() {
+    if (reviewImage) URL.revokeObjectURL(reviewImage);
+    reviewImage = '';
+  }
+  function feedback() {
+    const a = raw.visits.find((v) => v.id === feedbackId);
+    const heading = head('Отзыв о визите', back('mine'));
+    if (!canReview(a)) {
+      const done = !!a?.review_published_at;
+      return (
+        heading +
+        `<div class="surface stack feedback-finish">${wave}<div class="round">${I(done ? 'check' : 'clock', 26)}</div><h2>${done ? 'Спасибо за отзыв!' : 'Отзыв пока недоступен'}</h2><p>${done ? 'Ты уже оценила этот визит.' : 'Проверь время и статус визита в своих записях.'}</p></div>` +
+        act('mine', 'Мои записи', 'primary wide')
+      );
+    }
+    const when = new Date(a.slots.slot_time).toLocaleString('ru-RU', {
+      timeZone: 'Europe/Moscow',
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return (
+      heading +
+      `<div class="surface stack feedback-visit">${wave}<div class="row">${brand()}<div><h3>${esc(s.name)}</h3><small>${when} · МСК</small></div></div><h2>${esc(a.service)}</h2></div>
+    <div class="panel stack feedback-score"><h2>Как прошёл визит?</h2>
+      <div class="review-stars" role="group" aria-label="Оценка от 1 до 5">${[1, 2, 3, 4, 5].map((n) => b('score' + n, I('star', 32), '', 'aria-label="' + n + ' из 5" aria-pressed="false"')).join('')}</div>
+      <span id="ns-score-label" aria-live="polite">${labelsForScore[0]}</span></div>
+    <div class="panel stack feedback-fields"><label>Впечатления<textarea id="ns-reviewbody" rows="4" placeholder="Что понравилось? Что можно улучшить?" maxlength="1200"></textarea></label>
+    <div id="ns-photo-draft" class="row" hidden><img alt="Фото для отзыва">${compact('clearreviewpic', 'Убрать фото')}</div>
+    <label class="action review-file">${I('image-plus', 18)} Добавить фото<input type="file" id="ns-feedback-file" accept="image/jpeg,image/png,image/webp"></label>
+    <small>Текст и фото необязательны. Отзыв появится в профиле мастера без твоего имени.</small></div>
+    ${b('sendreview', 'Опубликовать отзыв', 'action wide primary', 'disabled')}`
+    );
+  }
   function reviewPage() {
     return (
       head('Отзывы', back(s.role ? 'book' : 'profile')) +
@@ -2629,8 +2699,9 @@
         : row('broadcast', 'Рассылка клиентам', 'Сообщение в чат бота', I('megaphone'))) +
       row('botchat', 'Чат NailSpace', r ? 'Сообщения клиенту' : 'Сообщения мастеру', I('send')) +
       `<div class="panel stack compact">${topics[r].map((l, i) => `<label class="switch">${l}<input type="checkbox" data-notice="${i}" ${s.notices[r][i] ? 'checked' : ''}></label>`).join('')}</div>
+ ${r ? '' : '<label class="switch">После визита · занести в кассу<input type="checkbox" data-cashreminder="yes" ' + (s.cashReminder ? 'checked' : '') + '></label>'}
  ${sub('Напомнить о визите')}<div class="pair">${leads.map((v, i) => compact('lead' + v, timeNames[i], s.lead[r] === v ? 'primary' : '')).join('')}</div>
- <label class="switch">Тихие часы · 22:00–09:00<input type="checkbox" data-quiet="yes" ${s.quiet[r] ? 'checked' : ''}></label><small>Плановые сообщения дождутся утра, если визит ещё впереди. Изменения записи и платежей приходят сразу.</small>${act('testchat', 'Отправить себе тест в Telegram', 'primary')}`
+ <label class="switch">Тихие часы · 22:00–09:00<input type="checkbox" data-quiet="yes" ${s.quiet[r] ? 'checked' : ''}></label><small>После визита бот напишет утром, если окончание пришлось на тихие часы. Изменения записи и платежей приходят сразу.</small>${act('testchat', 'Отправить себе тест в Telegram', 'primary')}`
     );
   }
 
@@ -2739,6 +2810,7 @@
   }
   const prefsData = () => ({
     announcements: s.announcements,
+    cashReminder: s.cashReminder,
     on: s.notices[s.role],
     lead: s.lead[s.role],
     quiet: s.quiet[s.role],
@@ -2921,7 +2993,8 @@
       case 'confirm':
         return commit('confirm', { id: x.appointment, slot: x.uid }, null, 'Запись подтверждена');
       case 'paid':
-        if (!val('sum')) return error('Введите сумму');
+        if (!val('sum') || !Number.isInteger(+val('sum')) || +val('sum') < 0 || +val('sum') > 9999999)
+          return error('Укажите сумму в целых рублях от 0 до 9 999 999.');
         s.cashperiod = 0;
         s.ledger = 0;
         delete s.bar;
@@ -2962,18 +3035,50 @@
         return;
       }
       case 'review':
-        sheet(
-          'Оставить отзыв',
-          `<label>Оценка<select id="ns-rating">${[5, 4, 3, 2, 1].map((n) => '<option>' + n + '</option>').join('')}</select></label><label>Текст отзыва<textarea id="ns-reviewbody" maxlength="1200"></textarea></label>${act('sendreview' + num, 'Опубликовать отзыв', 'primary')}`,
-        );
+        feedbackId = raw.visits[num]?.id;
+        reviewScore = 0;
+        go('feedback');
         return;
-      case 'sendreview':
-        return commit(
-          'review',
-          { id: raw.visits[num].id, rating: +val('rating'), text: val('reviewbody') },
-          'mine',
-          'Спасибо за отзыв!',
-        );
+      case 'score': {
+        if (s.page !== 'feedback' || num < 1 || num > 5) return;
+        reviewScore = num;
+        body.querySelectorAll('.review-stars button').forEach((btn, i) => {
+          btn.setAttribute('aria-pressed', String(i === num - 1));
+          btn.classList.toggle('filled', i < num);
+          if (i < num)
+            animatePart(
+              btn.firstElementChild,
+              [{ scale: '.84' }, { scale: '1.14', offset: 0.65 }, { scale: '1' }],
+              195 + i * 25,
+            );
+        });
+        $('#ns-score-label').textContent = labelsForScore[num];
+        body.querySelector('[data-go="sendreview"]').disabled = false;
+        return;
+      }
+      case 'clearreviewpic':
+        clearReviewImage();
+        $('#ns-feedback-file').value = '';
+        $('#ns-photo-draft').hidden = true;
+        $('#ns-photo-draft img').removeAttribute('src');
+        return;
+      case 'sendreview': {
+        if (s.page !== 'feedback' || !s.role || !reviewScore || !feedbackId) return;
+        const file = $('#ns-feedback-file').files[0];
+        await api('review', {
+          id: feedbackId,
+          rating: reviewScore,
+          text: val('reviewbody'),
+          photo: file ? await readFile(file) : null,
+        });
+        const found = raw.visits.find((v) => v.id === feedbackId);
+        if (found) found.review_published_at = new Date().toISOString();
+        await refresh().catch(() => {
+          for (const h of s.history) if (h.id === feedbackId) h.reviewable = false;
+        });
+        draw();
+        return;
+      }
       case 'saveexpense':
         return commit('expense', { label: val('category'), sum: +val('value') }, null, 'Расход добавлен');
       case 'delexpense':
@@ -3170,6 +3275,7 @@
     const refs = raw.visits.find((v) => v.id === x.appointment)?.appointment_photos || [];
     const all = raw.visits.flatMap((v) => v.appointment_photos || []);
     return refs
+      .filter((f) => !f.file_id?.startsWith('reviews/'))
       .map((f) =>
         compact(
           'readphoto' + all.indexOf(f),
@@ -3322,6 +3428,7 @@
     people: clients,
     profile,
     reviews: reviewPage,
+    feedback,
     services: servicesPage,
     book: clientBook,
     times,
@@ -3371,6 +3478,7 @@
   }
   function draw(animate = true, keep = false) {
     const scroll = body.scrollTop;
+    clearReviewImage();
     layer.replaceChildren();
     tip.textContent = '';
     $('#ns-switch').innerHTML = previewMode ? compact('returnmaster', 'Вернуться в кабинет мастера') : '';
@@ -3391,6 +3499,7 @@
           broadcast: 'home',
           alerts: s.role ? 'mine' : 'home',
           reviews: s.role ? 'book' : 'profile',
+          feedback: 'mine',
           poster: s.from || 'home',
           services: 'profile',
           portfolio: 'profile',
@@ -4037,7 +4146,7 @@
       case 'pay':
         sheet(
           'Завершить визит',
-          `<p>${people[x.person][0]} · ${service(x.svc)}</p>${paidValue(x) ? '<div class="free">Предоплата учтена · ' + money(paidValue(x)) + '</div>' : ''}${field(paidValue(x) ? 'Доплата на месте, ₽' : 'Получено, ₽', 'sum', (x.deposit?.min ?? x.quote?.min ?? s.services[x.svc][1]) - paidValue(x), 8, 'number')}<small>Оплата попадёт в кассу за сегодня. Визит останется в истории клиента.</small>${act('paid' + num, 'Внести в кассу', 'primary')}`,
+          `<p>${people[x.person][0]} · ${service(x.svc)}</p>${paidValue(x) ? '<div class="free">Предоплата учтена · ' + money(paidValue(x)) + '</div>' : ''}${field(paidValue(x) ? 'Доплата на месте, ₽' : 'Получено, ₽', 'sum', Math.max(0, (x.deposit?.min ?? x.quote?.min ?? s.services[x.svc][1]) - paidValue(x)), 8, 'number')}<small>Оплата попадёт в кассу за сегодня. Визит останется в истории клиента.</small>${act('paid' + num, 'Внести в кассу', 'primary')}`,
         );
         break;
 
@@ -4318,6 +4427,11 @@
       $('#ns-mailcount').textContent = mail.body.length + ' / 1500';
       return;
     }
+    if (el.dataset.cashreminder) {
+      s.cashReminder = el.checked;
+      savePrefs();
+      return;
+    }
     if (el.dataset.quiet) {
       s.quiet[s.role] = el.checked;
       savePrefs();
@@ -4406,6 +4520,19 @@
     const files = [...el.files].filter(
       (f) => ['image/png', 'image/webp', 'image/jpeg'].includes(f.type) && f.size <= 10485760,
     );
+    if (el.id === 'ns-feedback-file') {
+      if (!files.length) {
+        el.value = '';
+        clearReviewImage();
+        $('#ns-photo-draft').hidden = true;
+        return note('Выберите JPG, PNG или WebP до 10 МБ');
+      }
+      clearReviewImage();
+      reviewImage = URL.createObjectURL(files[0]);
+      $('#ns-photo-draft img').src = reviewImage;
+      $('#ns-photo-draft').hidden = false;
+      return;
+    }
     if (!files.length) {
       const msg = 'Выберите JPG, PNG или WebP до 10 МБ';
       if (layer.firstChild) error(msg);

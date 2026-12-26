@@ -8,7 +8,6 @@ import {
   formatMoscow,
   paymentSettings,
   submitPayment,
-  requestReview,
   reviewEligibility,
   publishReview,
 } from './booking.ts';
@@ -113,6 +112,10 @@ export async function load(user: any, master: boolean, readOnly = false, splitHi
       clients.set(key, { id: key, name: a.client_name, phone: a.phone, contact: a.contact, sourceId: a.id });
     if (a.status === 'archived') continue;
     a.person = key;
+    a.ns_minutes ??= Math.round(
+      (windows.services.find((svc: any) => svc.is_active && svc.name === a.service)?.duration_hours || 2.5) *
+        60,
+    );
     if (!master) {
       delete a.appointment_photos;
       a.ns_files = a.ns_files.filter((f: any) => f.kind === 'wish');
@@ -182,9 +185,8 @@ async function validateCategory(id: unknown) {
     'Услуга недоступна. Обновите прайс.',
   );
 }
-async function upload(p: any, uid: string, master: boolean) {
-  check(['wish', 'portfolio', 'file', 'channel'].includes(p.kind) && (master || p.kind === 'wish'));
-  const parts = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(p.data);
+function imageBytes(input: string) {
+  const parts = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(input);
   check(parts && parts[2].length < 14000000);
   const data = Uint8Array.from(atob(parts[2]), (c) => c.charCodeAt(0));
   check(
@@ -193,21 +195,24 @@ async function upload(p: any, uid: string, master: boolean) {
         (parts[1] === 'png' && data[0] === 137) ||
         (parts[1] === 'webp' && data[0] === 82)),
   );
+  return { data, ext: parts[1] === 'jpeg' ? 'jpg' : parts[1] };
+}
+async function upload(p: any, uid: string, master: boolean) {
+  check(['wish', 'portfolio', 'file', 'channel'].includes(p.kind) && (master || p.kind === 'wish'));
+  const { data, ext } = imageBytes(p.data);
   const folder = p.kind === 'channel' ? 'channel' : uid;
-  const path = folder + '/' + crypto.randomUUID() + '.' + (parts[1] === 'jpeg' ? 'jpg' : parts[1]);
+  const path = folder + '/' + crypto.randomUUID() + '.' + ext;
   const pub = p.kind === 'portfolio';
   if (pub) await validateCategory(p.service);
   const storage = db.storage.from(pub ? 'photos' : bucket);
-  await result(storage.upload(path, data, { contentType: 'image/' + parts[1] }));
+  await result(storage.upload(path, data, { contentType: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
   if (pub)
     await result(
-      db
-        .from('portfolio_photos')
-        .insert({
-          service_id: p.service ?? null,
-          file_url: storage.getPublicUrl(path).data.publicUrl,
-          sort_order: Date.now() % 1000000000,
-        }),
+      db.from('portfolio_photos').insert({
+        service_id: p.service ?? null,
+        file_url: storage.getPublicUrl(path).data.publicUrl,
+        sort_order: Date.now() % 1000000000,
+      }),
     );
   if (p.kind === 'file') {
     check(isId(p.id) && ['before', 'ref', 'after'].includes(p.type));
@@ -295,6 +300,14 @@ async function change(p: any, u: any, m: boolean) {
               on,
               lead,
               quiet: !!quiet,
+              ...(m
+                ? {
+                    cashReminder:
+                      typeof p.cashReminder === 'boolean'
+                        ? p.cashReminder
+                        : (await prefs(uid)).cashReminder !== false,
+                  }
+                : {}),
               announcements:
                 typeof p.announcements === 'boolean'
                   ? p.announcements
@@ -311,15 +324,23 @@ async function change(p: any, u: any, m: boolean) {
     case 'report':
       check(!m && (await submitPayment(p.id, uid)), 'Бронь истекла или уже обработана.');
       return;
-    case 'review':
+    case 'review': {
       check(
-        !m &&
-          number(p.rating, 5, 1) &&
-          (await reviewEligibility(p.id, uid)) &&
-          (await publishReview(p.id, uid, p.rating, text(p.text, 1200))),
+        !m && number(p.rating, 5, 1) && (await reviewEligibility(p.id, uid)),
         'Отзыв уже опубликован или недоступен.',
       );
+      let path: string | undefined;
+      const storage = db.storage.from(bucket);
+      if (p.photo) {
+        const { data, ext } = imageBytes(p.photo);
+        path = 'reviews/' + crypto.randomUUID() + '.' + ext;
+        await result(storage.upload(path, data, { contentType: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
+      }
+      const published = await publishReview(p.id, uid, p.rating, text(p.text, 1200), path);
+      if (!published && path) await storage.remove([path]);
+      check(published, 'Отзыв уже опубликован или недоступен.');
       return;
+    }
     case 'cancel':
       if (!m) {
         check(await cancelBooking(p.id, uid), 'Запись уже закрыта.');
@@ -410,11 +431,6 @@ async function change(p: any, u: any, m: boolean) {
       );
       check(row, 'Запись уже обработана.');
       if (finish && row.chat_id) {
-        if ((await prefs(row.chat_id)).on?.[5] !== false && (await requestReview(p.id, row.chat_id)))
-          await db
-            .from('appointments')
-            .update({ review_requested_at: new Date().toISOString() })
-            .eq('id', p.id);
         const queue = await result(db.from('ns_rewards').select('id').eq('source', p.id));
         if (queue.length)
           await push(MASTER_CHAT_ID, 4, 'Новый бонус', 'Нужно проверить начисление.', 'loyalty');

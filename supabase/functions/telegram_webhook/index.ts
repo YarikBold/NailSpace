@@ -1,3 +1,4 @@
+import { deliverFollowups, reviewButton } from './followups.ts';
 import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
@@ -6,7 +7,7 @@ import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, json, sameSecret, supabase,
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
   paymentSettings, remindTomorrow, reserveBooking, retryPaymentNotices, sendPaymentMessage, sendVisitReminder,
-  publishReview, requestReview, reviewEligibility, reviewPhoto, submitPayment,
+  publishReview, reviewEligibility, reviewPhoto, submitPayment,
 } from './booking.ts';
 
 const WEBHOOK_SECRET = Deno.env.get('TELEGRAM_WEBHOOK_SECRET');
@@ -136,15 +137,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Запрашиваем отзыв после визита, если его ещё не просили при закрытии в кассе.
-      const { data: forReview } = await supabase.from('appointments')
-        .select('id, chat_id, slots!inner(slot_time)').in('status', ['confirmed', 'completed'])
-        .is('review_requested_at', null).is('review_rating', null).not('chat_id', 'is', null)
-        .gte('slots.slot_time', new Date(Date.now() - 7 * 86_400_000).toISOString())
-        .lte('slots.slot_time', new Date(Date.now() - 3 * 3_600_000).toISOString())
-        .order('slots(slot_time)', { ascending: false }).limit(25);
-      for (const app of forReview || []) await sendReviewRequest(app.id, app.chat_id);
-
+      await deliverFollowups().catch(() => console.error('Visit follow-up failed'));
       await deliver().catch(() => console.error('Broadcast worker failed'));
       return json({ success: true });
     } catch (err: any) {
@@ -1213,17 +1206,6 @@ async function finishBotReview(chatId: string, id: string, rating: number, photo
   await tg('sendMessage', { chat_id: chatId, text: published ? 'Спасибо! Отзыв опубликован в профиле 💅' : 'Этот отзыв уже обработан.' });
 }
 
-async function sendReviewRequest(id: string, chatId: string) {
-  const requestedAt = new Date().toISOString();
-  const { data } = await supabase.from('appointments').update({ review_requested_at: requestedAt })
-    .eq('id', id).in('status', ['completed', 'confirmed']).is('review_requested_at', null).is('review_published_at', null)
-    .select('id').maybeSingle();
-  if (!data) return;
-  const sent = await requestReview(id, chatId).catch(() => false);
-  if (!sent) await supabase.from('appointments').update({ review_requested_at: null })
-    .eq('id', id).eq('review_requested_at', requestedAt);
-}
-
 async function confirmBooking(id: string) {
   const { data, error } = await supabase.from('appointments').update({ status: 'confirmed' })
     .eq('id', id).eq('status', 'new').select('chat_id').maybeSingle();
@@ -1241,7 +1223,6 @@ async function completeBooking(id: string, amount: number) {
     .update({ status: 'completed', price: amount, completed_at: existing.completed_at || new Date().toISOString() })
     .eq('id', id).eq('status', existing.status).select('chat_id').maybeSingle();
   if (error) throw error;
-  if (data?.chat_id) await sendReviewRequest(id, data.chat_id);
   return Boolean(data);
 }
 
@@ -1610,14 +1591,10 @@ async function buildClientAppointments(chatId: string) {
     .order('slots(slot_time)');
 
   // Завершенные записи без отзыва
-  const { data: noReviewApps } = await supabase.from('appointments')
-    .select('id, service, price, status, slots!inner ( slot_time )')
-    .eq('chat_id', chatId)
-    .eq('status', 'completed')
-    .is('review_rating', null)
-    .order('slots(slot_time)', { ascending: false })
-    .limit(3);
-  
+  const { data: noReviewApps } = await supabase.from('ns_reviewable')
+    .select('id,service,slot_time').eq('chat_id',chatId)
+    .order('slot_time',{ascending:false}).limit(3);
+
   if ((!apps || !apps.length) && (!noReviewApps || !noReviewApps.length)) return { text: 'У тебя пока нет активных записей. Вызови /start, чтобы записаться.', keyboard: [] };
   
   let text = '📋 *Твои записи:*\n\n';
@@ -1638,19 +1615,12 @@ async function buildClientAppointments(chatId: string) {
   if (noReviewApps && noReviewApps.length > 0) {
      text += `\n⭐️ *Ждут твоей оценки:*\n\n`;
      noReviewApps.forEach((a: any) => {
-       const time = new Date(slotTimeValue(a.slots)).toLocaleString('ru-RU', {
+       const time = new Date(a.slot_time).toLocaleString('ru-RU', {
          weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'
        });
        text += `*${counter}.* ${time}\nУслуга: ${a.service}\n`;
        
-       // Для отзыва просто перенаправим их на флоу запроса отзыва
-       keyboard.push([
-          { text: `1⭐️`, callback_data: `creview_star_1_${a.id}` },
-          { text: `2⭐️`, callback_data: `creview_star_2_${a.id}` },
-          { text: `3⭐️`, callback_data: `creview_star_3_${a.id}` },
-          { text: `4⭐️`, callback_data: `creview_star_4_${a.id}` },
-          { text: `5⭐️`, callback_data: `creview_star_5_${a.id}` }
-       ]);
+       keyboard.push([reviewButton(a.id, 'Оставить отзыв №' + counter)]);
        counter++;
      });
   }

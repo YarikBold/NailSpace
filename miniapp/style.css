@@ -4609,3 +4609,111 @@ body:has(#ns-splash:not(.leaving)) {
     padding: 7px 11px;
   }
 }
+
+/* Post-visit feedback */
+#ns-app .feedback-visit,
+#ns-app .feedback-finish {
+  padding: 20px;
+  background: linear-gradient(120deg, #26082f, color-mix(in srgb, var(--blue) 35%, #24152b));
+  border: 1px solid #e3c9ff26;
+}
+#ns-app .feedback-visit small {
+  color: #ebdff9;
+}
+#ns-app .feedback-visit .monogram {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+}
+#ns-app .feedback-visit h2 {
+  margin-top: 5px;
+  font-size: 21px;
+}
+#ns-app .feedback-score {
+  text-align: center;
+  padding: 20px 10px 16px;
+  gap: 8px;
+}
+#ns-app .feedback-score h2 {
+  font-size: 21px;
+}
+#ns-app .review-stars {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+#ns-app .review-stars button {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  width: min(19%, 54px);
+  color: #72778b;
+  padding: 0;
+}
+#ns-app .review-stars button svg {
+  fill: transparent;
+  stroke-width: 1.55;
+  transition:
+    fill 0.16s,
+    color 0.16s;
+}
+#ns-app .review-stars button.filled svg {
+  color: #ffd185;
+  fill: #ffd185;
+}
+#ns-score-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--soft);
+}
+#ns-app .review-stars:has(.filled) + #ns-score-label {
+  color: #ffd99a;
+}
+#ns-app .feedback-fields textarea {
+  resize: vertical;
+  min-height: 86px;
+  max-height: 28vh;
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 12px;
+}
+#ns-app .review-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  margin: 0;
+}
+#ns-app .review-file:focus-within {
+  outline: 2px solid var(--ice);
+}
+#ns-app .review-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  margin: 0;
+}
+#ns-photo-draft[hidden] {
+  display: none;
+}
+#ns-photo-draft img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 14px;
+}
+#ns-app .feedback-finish .round {
+  background: #ffffff1a;
+  color: white;
+  width: 54px;
+  height: 54px;
+}
+#ns-app .feedback-finish p {
+  color: #f3eaff;
+}
