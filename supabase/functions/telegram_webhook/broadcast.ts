@@ -7,7 +7,7 @@ type Telegram = (method: string, payload: unknown) => Promise<any>;
 const html = (str: string) => str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function message(content: Content, chat: string) {
-  const cta = content.link === 'book' ? button('Выбрать время', 'book') : button('Мои записи', 'my_bookings');
+  const cta = content.link === 'book' ? button('Выбрать время', 'book', 'success') : button('Мои записи', 'my_bookings');
   return {
     chat_id: chat,
     parse_mode: 'HTML',

@@ -242,7 +242,7 @@ export async function shareCard(post: any) {
     [post.title || 'Свободные окошки', post.contact, 'Время московское'].filter(Boolean).join('\n') +
     '\n\n' +
     url;
-  const reply_markup = { inline_keyboard: [[{ text: 'Записаться', url }]] };
+  const reply_markup = { inline_keyboard: [[{ text: 'Записаться', style: 'success', url }]] };
   if (post.toSelf) {
     const body = new FormData();
     body.set('chat_id', MASTER_CHAT_ID);
@@ -340,7 +340,7 @@ export async function publish(input: any) {
   fd.set(
     'reply_markup',
     JSON.stringify({
-      inline_keyboard: [[{ text: 'Записаться', url: 'https://t.me/nailspace_formbot?start=book' }]],
+      inline_keyboard: [[{ text: 'Записаться', style: 'success', url: 'https://t.me/nailspace_formbot?start=book' }]],
     }),
   );
   if (post.message) {

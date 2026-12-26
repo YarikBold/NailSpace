@@ -13,8 +13,9 @@ type Followup = {
   claimed_at: string;
 };
 const escapeText = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-export const reviewButton = (id: string, label = 'Оставить отзыв') =>
-  button(label, 'feedback&visit=' + encodeURIComponent(id));
+export const deferReview = 'review_later';
+export const reviewButton = (id: string) =>
+  button('Написать отзыв', 'feedback&visit=' + encodeURIComponent(id), 'success');
 
 export function visitMessage(row: Followup, master: boolean) {
   const when = new Date(row.slot_time).toLocaleString('ru-RU', {
@@ -35,13 +36,18 @@ export function visitMessage(row: Followup, master: boolean) {
     ? button(
         'Занести в кассу',
         'checkout&visit=' + encodeURIComponent(row.id) + '&slot=' + encodeURIComponent(row.slot_id),
+        'success',
       )
     : reviewButton(row.id);
   return {
     chat_id: master ? MASTER_CHAT_ID : row.chat_id,
     parse_mode: 'HTML',
     text: '<b>' + title + '</b>\n\n<blockquote>' + detail + '</blockquote>\n\n' + prompt,
-    reply_markup: { inline_keyboard: [[action]] },
+    reply_markup: {
+      inline_keyboard: [
+        [action, ...(master ? [] : [{ text: 'Не сейчас', callback_data: deferReview }])] as const,
+      ],
+    },
   };
 }
 async function send(row: Followup, master: boolean) {

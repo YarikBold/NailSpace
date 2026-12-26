@@ -16,9 +16,12 @@ export const setting = async (key: string) =>
   (await result(db.from('ns_settings').select('value').eq('key', key).maybeSingle()))?.value;
 export const put = (key: string, value: any) => result(db.from('ns_settings').upsert({ key, value }));
 export const local = (v: string | number) => new Date(new Date(v).getTime() + 10800000).toISOString();
-export const button = (text: string, screen: string) => ({
+export type ButtonStyle = 'success' | 'primary' | 'danger';
+// Telegram uses the local chat theme when style is absent.
+export const button = (text: string, screen: string, style: ButtonStyle | null = 'primary') => ({
   text,
   web_app: { url: appUrl + '?screen=' + screen },
+  ...(style ? { style } : {}),
 });
 export function notice(title: string, lines: string[], actions: ReturnType<typeof button>[][]) {
   const clean = (s: string) =>

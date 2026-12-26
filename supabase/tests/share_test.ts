@@ -37,6 +37,7 @@ Deno.test('Sharing prepares a JPEG for the master, self delivery requires an exp
         );
         expect(data.result.type === 'photo' && data.result.photo_url.includes('test.jpg'));
         expect(data.result.reply_markup.inline_keyboard[0][0].url.endsWith('?start=book'));
+        expect(data.result.reply_markup.inline_keyboard[0][0].style === 'success');
         calls.push('prepared');
         return Response.json({ ok: true, result: { id: 'prepared' } });
       }

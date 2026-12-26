@@ -23,6 +23,13 @@ Deno.test('Master opens the scheduled visit, client opens only the rating form',
   expect(
     review.text.includes('16:30') && review.text.includes('C &amp; D') && !review.text.includes('A &lt;B'),
   );
+  const [write, later] = review.reply_markup.inline_keyboard[0];
+  expect(write.style === 'success' && write.text === 'Написать отзыв');
+  expect(later?.text === 'Не сейчас' && later.callback_data === 'review_later' && !('style' in later));
+  expect(
+    cash.reply_markup.inline_keyboard[0].length === 1 &&
+      cash.reply_markup.inline_keyboard[0][0].style === 'success',
+  );
   expect(cash.text.includes('A &lt;B&gt;'));
   const link = (m: typeof review) => new URL(m.reply_markup.inline_keyboard[0][0].web_app.url).searchParams;
   expect(link(review).get('screen') === 'feedback' && link(review).get('visit') === row.id);

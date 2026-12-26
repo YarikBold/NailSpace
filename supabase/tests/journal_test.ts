@@ -9,6 +9,7 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
     slots: { slot_time: '2027-01-03T10:00:00+03:00' },
   };
   const sent: any[] = [];
+  const answers: any[] = [];
   const env = {
     SUPABASE_URL: 'https://test.invalid',
     SUPABASE_SERVICE_ROLE_KEY: 'fake',
@@ -32,8 +33,13 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
       const req = new Request(input, init),
         url = new URL(req.url);
       if (url.hostname === 'api.telegram.org') {
-        if (!url.pathname.endsWith('answerCallbackQuery')) sent.push(await req.json());
+        if (url.pathname.endsWith('answerCallbackQuery')) answers.push(await req.json());
+        else sent.push(await req.json());
         return Response.json({ ok: true });
+      }
+      if (url.hostname === 'test.invalid' && req.method === 'POST' && url.pathname.endsWith('/ns_clients')) {
+        check((await req.json()).id === '42', 'Unexpected /start registration');
+        return new Response(null, { status: 201 });
       }
       check(req.method === 'GET' && url.hostname === 'test.invalid', 'Unexpected database operation');
       return Response.json(url.pathname.endsWith('appointments') && url.searchParams.has('id') ? record : []);
@@ -61,7 +67,22 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
     }
     await run(777, '/journal', 'journal');
     await run(777, '/journal_all', 'journal');
-    await run(777, '/start', 'journal');
+    const menu = (await run(777, '/start', 'master')).reply_markup.inline_keyboard;
+    check(
+      menu[0][0].style === 'success' &&
+        menu[1][0].web_app.url.endsWith('screen=journal') &&
+        menu[1][0].style === 'primary' &&
+        menu[1][1].style === 'primary' &&
+        !('style' in menu[2][0]),
+      'Master menu',
+    );
+    const customer = (await run(42, '/start', 'book')).reply_markup.inline_keyboard;
+    check(
+      customer[0][0].style === 'success' &&
+        customer[1][0].style === 'primary' &&
+        !('style' in customer[2][0]),
+      'Client menu',
+    );
     await run(777, '/payments', 'deposits');
     await run(777, '/slots', 'calendar');
     await run(777, 'back_journal', 'journal', true);
@@ -69,6 +90,7 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
     await run(42, '/journal', 'my_bookings');
     await run(42, 'cbook_my', 'my_bookings', true);
     const card = await run(777, 'view_' + visit, 'journal&visit=' + visit, true);
+    check(card.reply_markup.inline_keyboard[0][0].style === 'primary', 'Visit button');
     check(card.text.includes('A &lt;B&gt;') && card.text.includes('Nails &amp; Care'), 'Unescaped card');
     const { sendPaymentMessage, sendVisitReminder } = await import(
       '../functions/telegram_webhook/booking.ts'
@@ -89,6 +111,47 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
         ),
       'Wrong client link',
     );
+    check(
+      sent.every((m) => m.reply_markup.inline_keyboard[0][0].style === 'primary') &&
+        sent[1].reply_markup.inline_keyboard[1][0].style === 'success',
+      'Reminder colors',
+    );
+    const { deferReview } = await import('../functions/telegram_webhook/followups.ts');
+    async function dismiss(active: boolean) {
+      sent.length = 0;
+      answers.length = 0;
+      const message = {
+        chat: { id: 42, type: 'private' },
+        message_id: 123,
+        reply_markup: {
+          inline_keyboard: active ? [[{ text: 'Не сейчас', callback_data: deferReview }]] : [],
+        },
+      };
+      const response = await handle(
+        new Request('https://test.invalid/', {
+          method: 'POST',
+          headers: { 'x-telegram-bot-api-secret-token': 'offline' },
+          body: JSON.stringify({
+            callback_query: { id: 'later', from: { id: 42 }, message, data: deferReview },
+          }),
+        }),
+      );
+      check(
+        response.ok && answers.length === 1 && answers[0].callback_query_id === 'later',
+        'Acknowledgment',
+      );
+    }
+    await dismiss(true);
+    check(
+      sent.length === 1 &&
+        sent[0].chat_id === 42 &&
+        sent[0].message_id === 123 &&
+        sent[0].reply_markup.inline_keyboard.length === 0 &&
+        answers[0].text.includes('Мои записи'),
+      'Dismiss only this prompt',
+    );
+    await dismiss(false);
+    check(!sent.length, 'Do not edit other messages');
   } finally {
     Deno.serve = serve;
     globalThis.fetch = originalFetch;

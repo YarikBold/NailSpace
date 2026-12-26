@@ -1,4 +1,4 @@
-import { button, notice, bucket, prefs, push, setting, windowData } from './common.ts'
+import { type ButtonStyle, button, notice, bucket, prefs, push, setting, windowData } from './common.ts'
 import { BOT_TOKEN, MASTER_CHAT_ID, SUPABASE_URL, corsHeaders, json, supabase, tg, validateInitData } from './telegram.ts';
 
 const address = Deno.env.get('NAILSPACE_ADDRESS')?.trim();
@@ -124,10 +124,10 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   const tomorrow = timing === 'tomorrow';
   const title = tomorrow ? '💅 Завтра у тебя запись на маникюр' : '🔔 До визита осталось '+minutes+' мин';
   const note = tomorrow ? 'Подтверди, пожалуйста, что придёшь.' : 'Ждём тебя!';
-  const keyboard: { text: string; callback_data?: string; url?: string; web_app?: {url:string} }[][] = [
+  const keyboard: { text: string; style?: ButtonStyle; callback_data?: string; url?: string; web_app?: {url:string} }[][] = [
     [button('Открыть запись','my_bookings&visit='+row.id)]
   ];
-  if (tomorrow) keyboard.push([{ text: '✅ Я приду', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
+  if (tomorrow) keyboard.push([{ text: 'Я приду', style: 'success', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
   if (visitLocation) keyboard.push([{
     text: 'Открыть в Яндекс Картах',
     url: `https://yandex.ru/maps/?pt=${visitLocation.longitude},${visitLocation.latitude}&z=18&l=map`,
@@ -247,11 +247,11 @@ export async function cancelBooking(id: string, chatId?: string, paymentOnly = f
     const lines = [data.client_name+'  ·  '+data.service];
     if (data.payment_submitted_at) lines.push('Проверь перевод и свяжись с клиентом · '+(data.contact || data.phone));
     await tg('sendMessage', {chat_id:MASTER_CHAT_ID,...notice('Клиент отменил запись',lines,
-      [[button('Журнал записей','journal'),button('График','calendar')]])});
+      [[button('Журнал записей','journal'),button('График','calendar',null)]])});
   } else if (!chatId && data.chat_id) {
     await tg('sendMessage', {chat_id:data.chat_id,...notice(paymentOnly ? 'Предоплата не подтверждена' : 'Мастер отменила запись',
       [data.service,'Время снова свободно. Если ты уже перевела деньги, напиши мастеру.'],
-      [[button('Выбрать новое время','book'),button('Мои записи','my_bookings')]])});
+      [[button('Выбрать новое время','book','success'),button('Мои записи','my_bookings')]])});
   }
   return data;
 }

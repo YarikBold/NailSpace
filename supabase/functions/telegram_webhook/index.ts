@@ -1,4 +1,4 @@
-import { deliverFollowups } from './followups.ts';
+import { deferReview, deliverFollowups } from './followups.ts';
 import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
@@ -443,7 +443,7 @@ Deno.serve(async (req) => {
           await tg('sendMessage',{chat_id:chatId,text:valid?'🎁 Приглашение принято! Подтверди свой номер до первого визита. После оплаты мастер проверит бонус.':'Приглашение недоступно для этого аккаунта. Записаться можно в обычном порядке.'});
         }
         if (!isMaster && update.message.chat.type==='private' && (cmd==='/phone'||start?.[1]==='phone'||invite)){
-          await tg('sendMessage',{chat_id:chatId,text:'Телефон нужен для проверки приглашений. Поделись только своим контактом.',reply_markup:{keyboard:[[{text:'Подтвердить мой номер',request_contact:true}]],one_time_keyboard:true,resize_keyboard:true}});
+          await tg('sendMessage',{chat_id:chatId,text:'Телефон нужен для проверки приглашений. Поделись только своим контактом.',reply_markup:{keyboard:[[{text:'Подтвердить мой номер',request_contact:true,style:'primary'}]],one_time_keyboard:true,resize_keyboard:true}});
           return json({success:true});
         }
 
@@ -463,7 +463,7 @@ Deno.serve(async (req) => {
             await tg('sendMessage', {
                chat_id: chatId,
                text: `Спасибо за комментарий! 📝\n\nПришли фото, чтобы опубликовать отзыв с фото, или нажми «Опубликовать без фото».`,
-               reply_markup: { inline_keyboard: [[{ text: 'Опубликовать без фото', callback_data: `creview_skip_photo_${pendRev.appointment_id}` }]] }
+               reply_markup: { inline_keyboard: [[{ text: 'Опубликовать без фото', style:'success', callback_data: `creview_skip_photo_${pendRev.appointment_id}` }]] }
             });
             return json({ success: true });
          }
@@ -476,15 +476,15 @@ Deno.serve(async (req) => {
                await tg('sendMessage', {
                  chat_id: chatId,
                  text: `Отлично, ${name}! Теперь поделись своим номером телефона для связи (нажми кнопку ниже):`,
-                 reply_markup: { keyboard: [[{ text: '📱 Поделиться контактом', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true },
+                 reply_markup: { keyboard: [[{ text: 'Поделиться контактом', request_contact: true, style: 'primary' }]], resize_keyboard: true, one_time_keyboard: true },
                });
              } else {
                const { data: pastApps } = await supabase.from('appointments').select('id').eq('chat_id', chatId).limit(1);
                const hasPast = pastApps && pastApps.length > 0;
-               const kb: any[] = [
-                 [button('Выбрать услугу','book')],
-                 [button('Мои записи','my_bookings'),button('Моя карта','rewards')],
-                 [button('Уведомления','alerts')]
+               const kb = [
+                 [button('Открыть Mini App', 'book', 'success')],
+                 [button('Мои записи', 'my_bookings'), button('Моя карта', 'rewards')],
+                 [button('Уведомления', 'alerts', null)],
                ];
                await tg('sendMessage', {
                  chat_id: chatId,
@@ -532,8 +532,8 @@ Deno.serve(async (req) => {
             text: `💰 *Подтверди занесение в кассу*\n\n${card.text}\n\n💵 К оплате: *${amountStr} ₽*`,
             parse_mode: 'Markdown',
             reply_markup: { inline_keyboard: [[
-              { text: `✅ Внести ${amountStr} ₽`, callback_data: `cashok_${pendCash.appointment_id}_${amountStr}` },
-              { text: '❌ Отмена', callback_data: 'cashno' },
+              { text: `Внести ${amountStr} ₽`, style: 'success', callback_data: `cashok_${pendCash.appointment_id}_${amountStr}` },
+              { text: 'Отмена', callback_data: 'cashno' },
             ]] },
           });
           return json({ success: true });
@@ -543,11 +543,14 @@ Deno.serve(async (req) => {
           await tg('sendMessage', {
             chat_id: chatId,
             ...notice('✦  NailSpace  ·  Кабинет мастера',
-              ['Все визиты собраны в журнале. Открой запись, чтобы проверить перевод, перенести визит или внести оплату.'],
-              [[button('Журнал записей','journal')],[button('Мой кабинет','master'),button('График','calendar')],
-               [button('Предоплаты','deposits'),button('Касса','cash')],
-               [button('Клиенты','people'),button('Канал','channel')],
-               [button('Рассылка','broadcast'),button('Уведомления','alerts')]]),
+              ['В журнале можно проверить предоплату, перенести визит или внести сумму в кассу.'],
+              [
+                [button('Открыть кабинет мастера', 'master', 'success')],
+                [button('Журнал записей', 'journal'), button('График', 'calendar')],
+                [button('Предоплаты', 'deposits', null), button('Касса', 'cash', null)],
+                [button('Клиенты', 'people', null), button('Канал', 'channel', null)],
+                [button('Рассылка', 'broadcast', null), button('Уведомления', 'alerts', null)],
+              ]),
           });
           return json({success:true});
         }
@@ -579,13 +582,13 @@ Deno.serve(async (req) => {
           const total = list.reduce((s, a) => s + Number(a.price || 0), 0);
           await tg('sendMessage',{chat_id:chatId,...notice('Касса  ·  '+title.toLowerCase(),
             [total.toLocaleString('ru-RU')+' ₽  ·  выручка','Завершено визитов  ·  '+list.length],
-            [[button('Касса и аналитика','cash'),button('Визиты','journal&tab=done')]])});
+            [[button('Касса и аналитика','cash'),button('Визиты','journal&tab=done',null)]])});
           return json({success:true});
         }
         if (cmd === '/slots') {
           await tg('sendMessage',{chat_id:chatId,...notice('График работы',
             ['Выбери день, чтобы отметить свободное время или настроить горячие окна.'],
-            [[button('Открыть график','calendar'),button('Карточка окон','poster')]])});
+            [[button('Открыть график','calendar'),button('Карточка окон','poster',null)]])});
           return json({success:true});
         }
 
@@ -598,7 +601,7 @@ Deno.serve(async (req) => {
               [{ text: '1 час (9:00, 10:00...)', callback_data: 'sweek_60' }],
               [{ text: '1.5 часа (9:00, 10:30...)', callback_data: 'sweek_90' }],
               [{ text: '2 часа (10:00, 12:00...)', callback_data: 'sweek_120' }],
-              [{ text: '❌ Отмена', callback_data: 'sweek_no' }]
+              [{ text: 'Отмена', callback_data: 'sweek_no' }]
             ] },
           });
           return json({ success: true });
@@ -610,7 +613,7 @@ Deno.serve(async (req) => {
         if (pendPhoto) {
           await tg('sendMessage', {
             chat_id: chatId,
-            text: `📷 Жду фото! Пришли снимок (или нажми «❌ Отмена» в сообщении с запросом).`,
+            text: `📷 Жду фото! Пришли снимок (или нажми «Отмена» в сообщении с запросом).`,
           });
           return json({ success: true });
         }
@@ -626,7 +629,7 @@ Deno.serve(async (req) => {
           if(digits.length===10){
             const {error}=await supabase.from('ns_clients').upsert({id:chatId,phone:digits});
             await tg('sendMessage',{chat_id:chatId,text:error?'Номер уже используется или не прошёл проверку. Напиши мастеру.':'✓ Телефон подтверждён',reply_markup:{remove_keyboard:true}});
-            if(!error)await tg('sendMessage',{chat_id:chatId,text:'NailSpace · онлайн-запись',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book')]]}});
+            if(!error)await tg('sendMessage',{chat_id:chatId,text:'NailSpace · онлайн-запись',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book','success')]]}});
           }
         }
 
@@ -645,6 +648,20 @@ Deno.serve(async (req) => {
         const messageId = cb.message.message_id;
         const isMaster = String(chatId) === String(MASTER_CHAT_ID);
 
+        if (cb.data === deferReview) {
+          // Only dismiss the keyboard on this message. The visit remains eligible in My bookings.
+          const current = cb.message.reply_markup?.inline_keyboard?.some((row: any[]) =>
+            row.some(b => b.callback_data === deferReview));
+          const edited = current && cb.message.chat.type === 'private' && await tg('editMessageReplyMarkup', {
+            chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] },
+          });
+          await tg('answerCallbackQuery', {
+            callback_query_id: cb.id,
+            text: edited?.ok ? 'Отзыв можно оставить позже в разделе «Мои записи».' :
+              current ? 'Не удалось закрыть приглашение. Попробуй ещё раз.' : 'Приглашение уже закрыто.',
+          });
+          return json({ success: true });
+        }
         if (cb.data.startsWith('pay_sent_')) {
           const id = cb.data.slice('pay_sent_'.length);
           const submitted = await submitPayment(id, String(chatId));
@@ -656,7 +673,7 @@ Deno.serve(async (req) => {
         if (cb.data.startsWith('cbook_cancel_')) {
           const canceled = await cancelBooking(cb.data.slice('cbook_cancel_'.length), String(chatId));
           await answerCallbackQuery(cb.id, canceled ? 'Запись отменена.' : 'Запись уже закрыта.');
-          if (canceled) await updatePaymentPrompt(cb, 'Запись отменена. Окошко снова свободно.', [[button('Выбрать другое время','book')]]);
+          if (canceled) await updatePaymentPrompt(cb, 'Запись отменена. Окошко снова свободно.', [[button('Выбрать другое время','book','success')]]);
           return json({ success: true });
         }
         if (cb.data.startsWith('attend_')) {
@@ -930,7 +947,7 @@ Deno.serve(async (req) => {
           await tg('sendMessage', {
             chat_id: chatId,
             text: '👤 Напиши новый контакт клиента (например: Телеграм — @username)',
-            reply_markup: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'editno' }]] },
+            reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'editno' }]] },
           });
           return json({ success: true });
         }
@@ -948,7 +965,7 @@ Deno.serve(async (req) => {
             chat_id: chatId,
             text: `💵 *Введи итоговую сумму* для записи:\n${card ? card.text : ''}\n\nПришли число, например: 750`,
             parse_mode: 'Markdown',
-            reply_markup: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'cashno' }]] },
+            reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'cashno' }]] },
           });
           return json({ success: true });
         }
@@ -977,7 +994,7 @@ Deno.serve(async (req) => {
           await tg('sendMessage', {
             chat_id: chatId,
             text: `📷 Пришли фото «${PHOTO_CAPTIONS[kind]}».\nЕсли фото этого типа уже есть — оно заменится.`,
-            reply_markup: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'photono' }]] },
+            reply_markup: { inline_keyboard: [[{ text: 'Отмена', callback_data: 'photono' }]] },
           });
           return json({ success: true });
         }
@@ -1035,7 +1052,7 @@ Deno.serve(async (req) => {
 async function finishChatBooking(chatId: string, pending: { slot_id: string; service_id: string | null; client_name: string }, phone: string, username?: string) {
   const service = (await activeServices()).find((v:{id:string})=>v.id===pending.service_id);
   if (!service) {
-    await tg('sendMessage',{chat_id:chatId,text:'Прайс обновился. Выберите услугу ещё раз.',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book')]]}});
+    await tg('sendMessage',{chat_id:chatId,text:'Прайс обновился. Выберите услугу ещё раз.',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book','success')]]}});
     return;
   }
   if (!(await setting('payment') || paymentSettings())) {
@@ -1097,12 +1114,12 @@ function masterJournal(done = false) {
   return notice('✦  NailSpace  ·  Журнал записей',
     [done ? 'Завершённые визиты и суммы оплат.' : 'Записи по дням, предоплаты и история визитов. Нажми на визит, чтобы открыть карточку клиента.'],
     [[button(done ? 'Завершённые визиты' : 'Открыть журнал', done ? 'journal&tab=done' : 'journal')],
-     [button('График','calendar'),button('Касса','cash')]]);
+     [button('График','calendar',null),button('Касса','cash',null)]]);
 }
 function clientBookings() {
   return notice('✦  NailSpace  ·  Мои записи',
     ['Здесь можно проверить время и предоплату, посмотреть историю визитов и оставить отзыв.'],
-    [[button('Мои записи','my_bookings')],[button('Выбрать услугу','book')]]);
+    [[button('Мои записи','my_bookings')],[button('Выбрать услугу','book','success')]]);
 }
 
 // Compact fallback for actions on previously issued Telegram keyboards.
@@ -1113,7 +1130,7 @@ async function buildCard(id: string) {
   const time = formatMoscow(slotTimeValue(a.slots));
   const summary = a.client_name + ' · ' + a.service;
   const keyboard = a.status === 'canceled' ? [[button('Открыть журнал','journal')]] :
-    [[button('Открыть запись','journal&visit='+a.id),button('Журнал','journal')]];
+    [[button('Открыть запись','journal&visit='+a.id),button('Журнал','journal',null)]];
   return {
     text: '*' + time + '*\n' + summary.replace(/([_*[\]\x60])/g, '\\$1') + '\n' + statusRu(a.status),
     keyboard,

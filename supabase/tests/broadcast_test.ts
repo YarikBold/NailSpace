@@ -17,6 +17,10 @@ Deno.test('Text is literal and the destination is a private chat', () => {
   const request = message(job, job.recipient);
   expect(request.text.includes('Май &lt;3') && request.text.includes('Лак &amp; дизайн\n&lt;a&gt;'));
   expect(request.reply_markup?.inline_keyboard[0][0].web_app.url.endsWith('screen=book') === true);
+  expect(request.reply_markup?.inline_keyboard[0][0].style === 'success');
+  expect(
+    message({ ...job, link: 'mine' }, job.recipient).reply_markup?.inline_keyboard[0][0].style === 'primary',
+  );
   expect(!message({ ...job, link: 'none' }, job.recipient).reply_markup);
   expect(
     message({ ...job, link: 'mine' }, job.recipient).reply_markup?.inline_keyboard[0][0].web_app.url.endsWith(
