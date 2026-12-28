@@ -1,3 +1,4 @@
+import { emoji, icon } from './emoji.ts';
 import { deferReview, deliverFollowups } from './followups.ts';
 import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
@@ -443,7 +444,7 @@ Deno.serve(async (req) => {
           await tg('sendMessage',{chat_id:chatId,text:valid?'🎁 Приглашение принято! Подтверди свой номер до первого визита. После оплаты мастер проверит бонус.':'Приглашение недоступно для этого аккаунта. Записаться можно в обычном порядке.'});
         }
         if (!isMaster && update.message.chat.type==='private' && (cmd==='/phone'||start?.[1]==='phone'||invite)){
-          await tg('sendMessage',{chat_id:chatId,text:'Телефон нужен для проверки приглашений. Поделись только своим контактом.',reply_markup:{keyboard:[[{text:'Подтвердить мой номер',request_contact:true,style:'primary'}]],one_time_keyboard:true,resize_keyboard:true}});
+          await tg('sendMessage',{chat_id:chatId,text:'Телефон нужен для проверки приглашений. Поделись только своим контактом.',reply_markup:{keyboard:[[{text:'Подтвердить мой номер',...icon('check'),request_contact:true,style:'primary'}]],one_time_keyboard:true,resize_keyboard:true}});
           return json({success:true});
         }
 
@@ -476,7 +477,7 @@ Deno.serve(async (req) => {
                await tg('sendMessage', {
                  chat_id: chatId,
                  text: `Отлично, ${name}! Теперь поделись своим номером телефона для связи (нажми кнопку ниже):`,
-                 reply_markup: { keyboard: [[{ text: 'Поделиться контактом', request_contact: true, style: 'primary' }]], resize_keyboard: true, one_time_keyboard: true },
+                 reply_markup: { keyboard: [[{ text: 'Поделиться контактом', ...icon('app'), request_contact: true, style: 'primary' }]], resize_keyboard: true, one_time_keyboard: true },
                });
              } else {
                const { data: pastApps } = await supabase.from('appointments').select('id').eq('chat_id', chatId).limit(1);
@@ -488,7 +489,7 @@ Deno.serve(async (req) => {
                ];
                await tg('sendMessage', {
                  chat_id: chatId,
-                 parse_mode:'HTML',text: '<b>✦ NailSpace · онлайн-запись</b>\n\n'+(hasPast?'Рады видеть тебя снова!':'Добро пожаловать!')+' Выбери услугу или понравившийся дизайн.\n\n<blockquote>Время визита, статус предоплаты и напоминания будут здесь.</blockquote>',
+                 parse_mode:'HTML',text: emoji('bow')+' <b>NailSpace · онлайн-запись</b>\n\n'+(hasPast?'Рады видеть тебя снова!':'Добро пожаловать!')+' Выбери услугу или понравившийся дизайн.\n\n<blockquote>Время визита, статус предоплаты и напоминания будут здесь.</blockquote>',
                  reply_markup: { inline_keyboard: kb },
                });
              }
@@ -542,7 +543,7 @@ Deno.serve(async (req) => {
         if (start || cmd === '/help') {
           await tg('sendMessage', {
             chat_id: chatId,
-            ...notice('✦  NailSpace  ·  Кабинет мастера',
+            ...notice('NailSpace  ·  Кабинет мастера',
               ['В журнале можно проверить предоплату, перенести визит или внести сумму в кассу.'],
               [
                 [button('Открыть кабинет мастера', 'master', 'success')],
@@ -550,14 +551,14 @@ Deno.serve(async (req) => {
                 [button('Предоплаты', 'deposits', null), button('Касса', 'cash', null)],
                 [button('Клиенты', 'people', null), button('Канал', 'channel', null)],
                 [button('Рассылка', 'broadcast', null), button('Уведомления', 'alerts', null)],
-              ]),
+              ], 'diamond'),
           });
           return json({success:true});
         }
         if (cmd === '/payments') {
           await tg('sendMessage', {chat_id:chatId,...notice('Предоплаты',
             ['Сверь сумму перевода с выпиской банка и подтверди оплату в карточке клиента.'],
-            [[button('Проверить предоплаты','deposits')]])});
+            [[button('Проверить предоплаты','deposits')]],'card')});
           return json({success:true});
         }
         if (journalCommands.includes(cmd)) {
@@ -582,13 +583,13 @@ Deno.serve(async (req) => {
           const total = list.reduce((s, a) => s + Number(a.price || 0), 0);
           await tg('sendMessage',{chat_id:chatId,...notice('Касса  ·  '+title.toLowerCase(),
             [total.toLocaleString('ru-RU')+' ₽  ·  выручка','Завершено визитов  ·  '+list.length],
-            [[button('Касса и аналитика','cash'),button('Визиты','journal&tab=done',null)]])});
+            [[button('Касса и аналитика','cash'),button('Визиты','journal&tab=done',null)]],'wallet')});
           return json({success:true});
         }
         if (cmd === '/slots') {
           await tg('sendMessage',{chat_id:chatId,...notice('График работы',
             ['Выбери день, чтобы отметить свободное время или настроить горячие окна.'],
-            [[button('Открыть график','calendar'),button('Карточка окон','poster',null)]])});
+            [[button('Открыть график','calendar'),button('Карточка окон','poster',null)]],'clock')});
           return json({success:true});
         }
 
@@ -629,7 +630,7 @@ Deno.serve(async (req) => {
           if(digits.length===10){
             const {error}=await supabase.from('ns_clients').upsert({id:chatId,phone:digits});
             await tg('sendMessage',{chat_id:chatId,text:error?'Номер уже используется или не прошёл проверку. Напиши мастеру.':'✓ Телефон подтверждён',reply_markup:{remove_keyboard:true}});
-            if(!error)await tg('sendMessage',{chat_id:chatId,text:'NailSpace · онлайн-запись',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book','success')]]}});
+            if(!error)await tg('sendMessage',{chat_id:chatId,parse_mode:'HTML',text:emoji('bow')+' <b>NailSpace · онлайн-запись</b>',reply_markup:{inline_keyboard:[[button('Выбрать услугу','book','success')]]}});
           }
         }
 
@@ -1087,7 +1088,7 @@ async function confirmBooking(id: string) {
   const { data, error } = await supabase.from('appointments').update({ status: 'confirmed' })
     .eq('id', id).eq('status', 'new').select('chat_id').maybeSingle();
   if (error) throw error;
-  if (data?.chat_id) await tg('sendMessage', { chat_id: data.chat_id, ...notice('Запись подтверждена',['До встречи в NailSpace!'],[[button('Открыть запись','my_bookings&visit='+id)]]) });
+  if (data?.chat_id) await tg('sendMessage', { chat_id: data.chat_id, ...notice('Запись подтверждена',['До встречи в NailSpace!'],[[button('Открыть запись','my_bookings&visit='+id)]],'check') });
   return Boolean(data);
 }
 
@@ -1111,15 +1112,15 @@ function slotTimeValue(slots: any) {
 }
 
 function masterJournal(done = false) {
-  return notice('✦  NailSpace  ·  Журнал записей',
+  return notice('NailSpace  ·  Журнал записей',
     [done ? 'Завершённые визиты и суммы оплат.' : 'Записи по дням, предоплаты и история визитов. Нажми на визит, чтобы открыть карточку клиента.'],
     [[button(done ? 'Завершённые визиты' : 'Открыть журнал', done ? 'journal&tab=done' : 'journal')],
      [button('График','calendar',null),button('Касса','cash',null)]]);
 }
 function clientBookings() {
-  return notice('✦  NailSpace  ·  Мои записи',
+  return notice('NailSpace  ·  Мои записи',
     ['Здесь можно проверить время и предоплату, посмотреть историю визитов и оставить отзыв.'],
-    [[button('Мои записи','my_bookings')],[button('Выбрать услугу','book','success')]]);
+    [[button('Мои записи','my_bookings')],[button('Выбрать услугу','book','success')]],'bow');
 }
 
 // Compact fallback for actions on previously issued Telegram keyboards.
@@ -1134,7 +1135,7 @@ async function buildCard(id: string) {
   return {
     text: '*' + time + '*\n' + summary.replace(/([_*[\]\x60])/g, '\\$1') + '\n' + statusRu(a.status),
     keyboard,
-    message: notice('Запись  ·  '+time, [summary,statusRu(a.status)], keyboard)
+    message: notice('Запись  ·  '+time, [summary,statusRu(a.status)], keyboard,'clock')
   };
 }
 async function sendVisitCard(chatId: string | number, id: string) {

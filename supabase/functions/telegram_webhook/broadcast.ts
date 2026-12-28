@@ -1,3 +1,4 @@
+import { emoji } from './emoji.ts';
 import { MASTER_CHAT_ID, supabase as db, tg } from './telegram.ts';
 import { button, check, isId, result } from './common.ts';
 
@@ -7,11 +8,21 @@ type Telegram = (method: string, payload: unknown) => Promise<any>;
 const html = (str: string) => str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function message(content: Content, chat: string) {
-  const cta = content.link === 'book' ? button('Выбрать время', 'book', 'success') : button('Мои записи', 'my_bookings');
+  const cta =
+    content.link === 'book'
+      ? button('Выбрать время', 'book', 'success')
+      : button('Мои записи', 'my_bookings');
   return {
     chat_id: chat,
     parse_mode: 'HTML',
-    text: '<b>' + html(content.title) + '</b>\n\n' + html(content.body) + '\n\n<i>NailSpace</i>',
+    text:
+      '<b>' +
+      html(content.title) +
+      '</b>\n\n' +
+      html(content.body) +
+      '\n\n' +
+      emoji('bow') +
+      ' <i>NailSpace</i>',
     link_preview_options: { is_disabled: true },
     ...(content.link === 'none' ? {} : { reply_markup: { inline_keyboard: [[cta]] } }),
   };

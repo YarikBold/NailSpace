@@ -1,3 +1,4 @@
+import { emoji } from './emoji.ts';
 import { button, result } from './common.ts';
 import { MASTER_CHAT_ID, supabase, tg } from './telegram.ts';
 
@@ -42,7 +43,7 @@ export function visitMessage(row: Followup, master: boolean) {
   return {
     chat_id: master ? MASTER_CHAT_ID : row.chat_id,
     parse_mode: 'HTML',
-    text: '<b>' + title + '</b>\n\n<blockquote>' + detail + '</blockquote>\n\n' + prompt,
+    text: emoji(master ? 'check' : 'thanks') + ' <b>' + title + '</b>\n\n<blockquote>' + detail + '</blockquote>\n\n' + prompt,
     reply_markup: {
       inline_keyboard: [
         [action, ...(master ? [] : [{ text: 'Не сейчас', callback_data: deferReview }])] as const,

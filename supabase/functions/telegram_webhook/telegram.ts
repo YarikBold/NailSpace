@@ -1,3 +1,4 @@
+import { standardEmoji } from './emoji.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
 
 // Все значения — из секретов (supabase secrets set ...)
@@ -22,10 +23,20 @@ function json(obj: unknown, status = 200) {
 }
 
 async function tg(method: string, payload: unknown) {
+  const response = await request(method, JSON.stringify(payload));
+  // Retry only an explicit format rejection, never a timeout, flood limit or uncertain delivery.
+  if (response?.ok === false && response.error_code === 400 &&
+    /emoji|entit(?:y|ies)|button|premium|document_invalid/i.test(response.description || '')) {
+    const fallback = standardEmoji(payload);
+    if (fallback) return await request(method, fallback);
+  }
+  return response;
+}
+async function request(method:string, bodyJson:string) {
   const res = await fetch(`${TG}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: bodyJson,
   }).catch(() => null);
   if (!res) {
     console.error(`Telegram API unavailable [${method}]`);

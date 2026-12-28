@@ -30,6 +30,8 @@ Deno.test('Master opens the scheduled visit, client opens only the rating form',
     cash.reply_markup.inline_keyboard[0].length === 1 &&
       cash.reply_markup.inline_keyboard[0][0].style === 'success',
   );
+  expect(review.text.includes('5413708115130483633') && write.icon_custom_emoji_id === '5348221138155644425');
+  expect(!('icon_custom_emoji_id' in later));
   expect(cash.text.includes('A &lt;B&gt;'));
   const link = (m: typeof review) => new URL(m.reply_markup.inline_keyboard[0][0].web_app.url).searchParams;
   expect(link(review).get('screen') === 'feedback' && link(review).get('visit') === row.id);

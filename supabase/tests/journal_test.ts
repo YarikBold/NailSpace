@@ -61,6 +61,13 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
       check(response.ok && sent.length === 1, command);
       const reply = sent[0];
       check(String(reply.chat_id) === String(id) && reply.parse_mode === 'HTML', command);
+      check(
+        reply.text.includes('<tg-emoji emoji-id="') &&
+          reply.reply_markup.inline_keyboard
+            .flat()
+            .every((b: any) => /^\d{19}$/.test(b.icon_custom_emoji_id)),
+        'Custom emoji ' + command,
+      );
       const link = new URL(reply.reply_markup.inline_keyboard[0][0].web_app.url);
       check(link.search === '?screen=' + screen, command + ' returned ' + link.search);
       return reply;
@@ -115,6 +122,14 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
       sent.every((m) => m.reply_markup.inline_keyboard[0][0].style === 'primary') &&
         sent[1].reply_markup.inline_keyboard[1][0].style === 'success',
       'Reminder colors',
+    );
+    check(
+      sent.every(
+        (m) =>
+          JSON.stringify(m.rich_message).includes('"type":"custom_emoji"') &&
+          m.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id,
+      ),
+      'Rich headings and buttons',
     );
     const { deferReview } = await import('../functions/telegram_webhook/followups.ts');
     async function dismiss(active: boolean) {

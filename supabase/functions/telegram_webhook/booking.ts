@@ -1,3 +1,4 @@
+import { emoji,icon,richHeading } from './emoji.ts';
 import { type ButtonStyle, button, notice, bucket, prefs, push, setting, windowData } from './common.ts'
 import { BOT_TOKEN, MASTER_CHAT_ID, SUPABASE_URL, corsHeaders, json, supabase, tg, validateInitData } from './telegram.ts';
 
@@ -87,23 +88,23 @@ export async function sendPaymentMessage(chatId: string, booking: any) {
   if (!config || booking.status === 'payment_review') {
     await tg('sendMessage', {chat_id:chatId,...notice('Предоплата',
       [config ? 'Мастер уже проверяет перевод. Подтверждение придёт сюда.' : 'Реквизиты временно недоступны. Напиши мастеру.'],
-      [[button('Мои записи','my_bookings')]])});
+      [[button('Мои записи','my_bookings')]], 'card')});
     return;
   }
-  const keyboard = [[button('Открыть предоплату','my_bookings&visit='+booking.id)]];
+  const keyboard = [[button('Открыть предоплату','my_bookings&visit='+booking.id,'primary','card')]];
   const rows = [['Банк', config.bank], ['Телефон', config.details]];
   if (config.recipient) rows.push(['Получатель', config.recipient]);
-  const title = `💳 Предоплата · ${money(booking.prepayment_amount)}`;
+  const title = `Предоплата · ${money(booking.prepayment_amount)}`;
   const note = `Окошко удерживается до ${formatMoscow(booking.payment_expires_at)} (МСК). После перевода открой запись и нажми «Я перевела».`;
   const options = { chat_id: chatId, reply_markup: { inline_keyboard: keyboard }, protect_content: true };
   const rich = await tg('sendRichMessage', {
     ...options, rich_message: { blocks: [
-      { type: 'paragraph', text: { type: 'bold', text: title } },
+      { type: 'paragraph', text: richHeading('card', title) },
       richTable(rows),
       { type: 'paragraph', text: note },
     ] },
   });
-  if (!rich?.ok) await tg('sendMessage', { ...options, ...notice(title,[...rows.map(row=>row.join('  ·  ')),note],keyboard) });
+  if (!rich?.ok) await tg('sendMessage', { ...options, ...notice(title,[...rows.map(row=>row.join('  ·  ')),note],keyboard,'card') });
 }
 
 type ReminderAppointment = {
@@ -122,12 +123,12 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   if (visitAddress) rows.push(['Адрес', visitAddress], ...entryDetails);
 
   const tomorrow = timing === 'tomorrow';
-  const title = tomorrow ? '💅 Завтра у тебя запись на маникюр' : '🔔 До визита осталось '+minutes+' мин';
+  const title = tomorrow ? 'Завтра у тебя запись на маникюр' : 'До визита осталось '+minutes+' мин';
   const note = tomorrow ? 'Подтверди, пожалуйста, что придёшь.' : 'Ждём тебя!';
   const keyboard: { text: string; style?: ButtonStyle; callback_data?: string; url?: string; web_app?: {url:string} }[][] = [
     [button('Открыть запись','my_bookings&visit='+row.id)]
   ];
-  if (tomorrow) keyboard.push([{ text: 'Я приду', style: 'success', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
+  if (tomorrow) keyboard.push([{ text: 'Я приду', ...icon('check'), style: 'success', callback_data: `attend_${row.id}_${slotVersion(slotTime(row))}` }]);
   if (visitLocation) keyboard.push([{
     text: 'Открыть в Яндекс Картах',
     url: `https://yandex.ru/maps/?pt=${visitLocation.longitude},${visitLocation.latitude}&z=18&l=map`,
@@ -140,7 +141,7 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   const map = visitLocation ? [{ type: 'map', location: visitLocation, zoom: 17, width: 600, height: 330 }] : [];
   const rich = await tg('sendRichMessage', {
     ...options, rich_message: { blocks: [
-      ...map, { type: 'paragraph', text: { type: 'bold', text: title } },
+      ...map, { type: 'paragraph', text: richHeading(tomorrow ? 'bow' : 'clock', title) },
       { ...richTable(rows), is_bordered: true }, { type: 'paragraph', text: note },
     ] },
   });
@@ -154,7 +155,7 @@ export async function sendVisitReminder(row: ReminderAppointment, timing: 'tomor
   const details = rows.map(([label, value]) => `<b>${label}</b> · ${escapeHtml(value)}`).join('\n');
   const fallback = await tg('sendMessage', {
     ...options, parse_mode: 'HTML',
-    text: `<b>${title}</b>\n\n<blockquote>${details}</blockquote>\n\n${note}`,
+    text: `${emoji(tomorrow ? 'bow' : 'clock')} <b>${title}</b>\n\n<blockquote>${details}</blockquote>\n\n${note}`,
   });
   return Boolean(fallback?.ok);
 }
@@ -173,7 +174,7 @@ async function notifyPayment(booking: any) {
       chat_id: MASTER_CHAT_ID,
       ...notice('Перевод на проверке  ·  '+money(booking.prepayment_amount),
         [booking.client_name+'  ·  '+booking.service,formatMoscow(slotTime(booking))+' МСК','Проверь поступление в банке.'],
-        [[button('Проверить предоплату','journal&visit='+booking.id)]]),
+        [[button('Проверить предоплату','journal&visit='+booking.id,'primary','card')]],'clock'),
     });
     delivered = Boolean(sent?.ok);
   } finally {
@@ -226,7 +227,7 @@ export async function approvePayment(id: string) {
   }
   const slot = await supabase.from('slots').select('slot_time').eq('id', data.slot_id).single();
   const time = slot.data ? ` на ${formatMoscow(slot.data.slot_time)} (МСК)` : '';
-  await push(data.chat_id,1,'✓ Предоплата подтверждена',`Ты записана${time}! До встречи!`,'my_bookings&visit='+id);
+  await push(data.chat_id,1,'Предоплата подтверждена',`Ты записана${time}! До встречи!`,'my_bookings&visit='+id);
   if (data.phone !== 'Telegram') {
     await supabase.from('bot_pending_photo').upsert({ chat_id: data.chat_id, appointment_id: data.id, kind: 'before' });
     await tg('sendMessage', {
@@ -247,11 +248,11 @@ export async function cancelBooking(id: string, chatId?: string, paymentOnly = f
     const lines = [data.client_name+'  ·  '+data.service];
     if (data.payment_submitted_at) lines.push('Проверь перевод и свяжись с клиентом · '+(data.contact || data.phone));
     await tg('sendMessage', {chat_id:MASTER_CHAT_ID,...notice('Клиент отменил запись',lines,
-      [[button('Журнал записей','journal'),button('График','calendar',null)]])});
+      [[button('Журнал записей','journal'),button('График','calendar',null)]],'warning')});
   } else if (!chatId && data.chat_id) {
     await tg('sendMessage', {chat_id:data.chat_id,...notice(paymentOnly ? 'Предоплата не подтверждена' : 'Мастер отменила запись',
       [data.service,'Время снова свободно. Если ты уже перевела деньги, напиши мастеру.'],
-      [[button('Выбрать новое время','book','success'),button('Мои записи','my_bookings')]])});
+      [[button('Выбрать новое время','book','success'),button('Мои записи','my_bookings')]],'warning')});
   }
   return data;
 }
@@ -297,7 +298,7 @@ export async function confirmAttendance(id: string, chatId: string, version: str
     .eq('slot_id', data.slot_id).eq('status', 'confirmed').is('attendance_confirmed_at', null).select('id').maybeSingle();
   if (updateError) throw updateError;
   if (result) await tg('sendMessage', {
-    chat_id: MASTER_CHAT_ID, ...notice('Клиент подтвердил визит',[data.client_name+'  ·  '+formatMoscow(slotTime(data))+' МСК'],[[button('Открыть запись','journal&visit='+id)]]),
+    chat_id: MASTER_CHAT_ID, ...notice('Клиент подтвердил визит',[data.client_name+'  ·  '+formatMoscow(slotTime(data))+' МСК'],[[button('Открыть запись','journal&visit='+id)]],'check'),
   });
   return true;
 }
@@ -316,7 +317,7 @@ export async function publishReview(id: string, chatId: string, rating: number, 
     p_id: id, p_chat_id: chatId, p_rating: rating, p_text: text ?? null, p_keep_text: text === undefined, p_photo: photo ?? null,
   });
   if (error) throw error;
-  if (data) await tg('sendMessage', { chat_id: MASTER_CHAT_ID, ...notice('Новый отзыв  ·  '+rating+'/5',['Оценка опубликована в профиле студии.'],[[button('Посмотреть отзыв','reviews')]]) });
+  if (data) await tg('sendMessage', { chat_id: MASTER_CHAT_ID, ...notice('Новый отзыв  ·  '+rating+'/5',['Оценка опубликована в профиле студии.'],[[button('Посмотреть отзыв','reviews')]],'thanks') });
   return Boolean(data);
 }
 
@@ -448,7 +449,7 @@ export async function bookingApi(update: any) {
     if (moved.data) await tg('sendMessage', {
       chat_id: MASTER_CHAT_ID,
       ...notice('Визит перенесён',[moved.data.client_name+'  ·  '+moved.data.service,formatMoscow(slotTime(moved.data))+' МСК'],
-        [[button('Открыть запись','journal&visit='+id)]]),
+        [[button('Открыть запись','journal&visit='+id)]],'move'),
     });
     return json({ success: true });
   }

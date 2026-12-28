@@ -25,6 +25,7 @@ import {
   setting,
   windowData,
   button,
+  notice,
 } from './common.ts';
 import { connect, publish, shareCard } from './channel.ts';
 const number = (n: any, max: number, min = 0) => Number.isInteger(n) && n >= min && n <= max;
@@ -272,7 +273,14 @@ async function book(p: any, u: any, master: boolean) {
   if (master && a.chat_id) await push(a.chat_id, 0, 'Запись подтверждена', msg, 'my_bookings&visit=' + a.id);
   if (!master)
     await Promise.allSettled([
-      push(MASTER_CHAT_ID, 0, 'Ожидается предоплата', a.client_name + '\n' + msg, 'journal&visit=' + a.id),
+      push(
+        MASTER_CHAT_ID,
+        0,
+        'Ожидается предоплата',
+        a.client_name + '\n' + msg,
+        'journal&visit=' + a.id,
+        'clock',
+      ),
       prefs(uid).then((p) => (p.on?.[1] === false ? undefined : sendPaymentMessage(uid, a))),
     ]);
   return { id: a.id };
@@ -350,8 +358,12 @@ async function change(p: any, u: any, m: boolean) {
     case 'test':
       await tg('sendMessage', {
         chat_id: uid,
-        text: '🔔 Тестовое напоминание NailSpace\n\nЗдесь будут приходить уведомления о визитах.',
-        reply_markup: { inline_keyboard: [[button('Открыть', m ? 'calendar' : 'my_bookings')]] },
+        ...notice(
+          'Тестовое напоминание NailSpace',
+          ['Здесь будут приходить уведомления о визитах.'],
+          [[button('Открыть', m ? 'calendar' : 'my_bookings')]],
+          'clock',
+        ),
       });
       return;
   }
@@ -387,6 +399,7 @@ async function change(p: any, u: any, m: boolean) {
           when +
           (!p.dest && a.prepayment_amount ? ' · По вопросу возврата свяжитесь с мастером.' : ''),
         p.dest ? 'my_bookings&visit=' + p.id : 'my_bookings',
+        p.dest ? 'move' : 'warning',
       );
       return;
     }
@@ -433,7 +446,7 @@ async function change(p: any, u: any, m: boolean) {
       if (finish && row.chat_id) {
         const queue = await result(db.from('ns_rewards').select('id').eq('source', p.id));
         if (queue.length)
-          await push(MASTER_CHAT_ID, 4, 'Новый бонус', 'Нужно проверить начисление.', 'loyalty');
+          await push(MASTER_CHAT_ID, 4, 'Новый бонус', 'Нужно проверить начисление.', 'loyalty', 'heart');
       } else if (!finish)
         await push(
           row.chat_id,
@@ -602,6 +615,7 @@ async function change(p: any, u: any, m: boolean) {
         p.accept ? 'Скидка доступна' : 'Заявка рассмотрена',
         p.accept ? 'Ваша скидка ' + r.rate + '% на запись по обычной цене.' : 'Мастер отклонил начисление.',
         'rewards',
+        p.accept ? 'heart' : 'chat',
       );
       return;
     }

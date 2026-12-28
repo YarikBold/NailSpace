@@ -1,3 +1,4 @@
+import { emoji, icon, screenSymbol, type SymbolName } from './emoji.ts';
 import { MASTER_CHAT_ID, supabase as db, tg } from './telegram.ts';
 export const appUrl = 'https://yarikbold.github.io/NailSpace/miniapp/';
 export const bucket = 'nailspace-private';
@@ -18,17 +19,34 @@ export const put = (key: string, value: any) => result(db.from('ns_settings').up
 export const local = (v: string | number) => new Date(new Date(v).getTime() + 10800000).toISOString();
 export type ButtonStyle = 'success' | 'primary' | 'danger';
 // Telegram uses the local chat theme when style is absent.
-export const button = (text: string, screen: string, style: ButtonStyle | null = 'primary') => ({
+export const button = (
+  text: string,
+  screen: string,
+  style: ButtonStyle | null = 'primary',
+  symbol: SymbolName = screenSymbol(screen),
+) => ({
   text,
+  ...icon(symbol),
   web_app: { url: appUrl + '?screen=' + screen },
   ...(style ? { style } : {}),
 });
-export function notice(title: string, lines: string[], actions: ReturnType<typeof button>[][]) {
+export function notice(
+  title: string,
+  lines: string[],
+  actions: ReturnType<typeof button>[][],
+  symbol: SymbolName = 'sparkles',
+) {
   const clean = (s: string) =>
     String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   return {
     parse_mode: 'HTML',
-    text: '<b>' + clean(title) + '</b>\n\n<blockquote>' + lines.map(clean).join('\n') + '</blockquote>',
+    text:
+      emoji(symbol) +
+      ' <b>' +
+      clean(title) +
+      '</b>\n\n<blockquote>' +
+      lines.map(clean).join('\n') +
+      '</blockquote>',
     reply_markup: { inline_keyboard: actions },
   };
 }
@@ -37,7 +55,14 @@ export async function prefs(id: string) {
     (await result(db.from('ns_clients').select('preferences').eq('id', id).maybeSingle()))?.preferences || {}
   );
 }
-export async function push(id: string, k: number, title: string, msg: string, screen: string) {
+export async function push(
+  id: string,
+  k: number,
+  title: string,
+  msg: string,
+  screen: string,
+  symbol: SymbolName = 'check',
+) {
   if (!id || !/^\d+$/.test(id)) return;
   const p = await prefs(id).catch(() => null);
   if (!p) return;
@@ -55,7 +80,7 @@ export async function push(id: string, k: number, title: string, msg: string, sc
   const label = screen.includes('&visit=')
     ? 'Открыть запись'
     : labels[screen] || (id === MASTER_CHAT_ID ? 'Открыть кабинет' : 'Открыть NailSpace');
-  await tg('sendMessage', { chat_id: id, ...notice(title, [msg], [[button(label, screen)]]) });
+  await tg('sendMessage', { chat_id: id, ...notice(title, [msg], [[button(label, screen)]], symbol) });
 }
 export async function allPages(query: () => any) {
   const rows: any[] = [];
