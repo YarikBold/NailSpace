@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
       create table ns_clients(id text primary key,preferences jsonb,profile jsonb);
       create table slots(id uuid primary key,slot_time timestamptz);
       create table appointments(slot_id uuid,chat_id text,status text);`);
-    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours', '20261231212600_blocked_bot_contacts']) {
+    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours', '20261231212600_blocked_bot_contacts', '20261231234400_restart_bot_contact']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrations', migration + '.sql'), 'utf8'));
     }
     await db.exec(fs.readFileSync(path.join(__dirname, 'broadcasts.sql'), 'utf8'));
@@ -50,6 +50,48 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await snapshot(),before);
     assert.equal((await db.query("select sum(price) as total from appointments where status='completed'")).rows[0].total,'2250');
     assert.equal((await db.query("select has_function_privilege('anon','ns_block_contact(text,text)','execute') as allowed")).rows[0].allowed,false);
-    console.log('Broadcast queue and blocked contact tests passed');
+    await db.exec(`alter table ns_clients add column code uuid default gen_random_uuid();
+      update ns_clients set profile='{"personal":{"rate":15},"note":"existing"}' where id='101';`);
+    const profile = async () => (await db.query("select id,profile,preferences,code from ns_clients where id='101'")).rows;
+    const card = await profile();
+    const history = async () => (await db.query("select * from ns_deliveries order by broadcast,recipient")).rows;
+    const sent = await history();
+    const now = Math.floor(Date.now()/1000) + 10;
+    const event = async (id,kind,seq,at=now) => {
+      await db.exec('set role service_role');
+      try {
+        return (await db.query("select ns_contact_event($1,'999',$2,$3,$4,'Анна') as ok",
+          [id,kind,at,seq])).rows[0].ok;
+      } finally { await db.exec('reset role'); }
+    };
+    const audience = async () => (await db.query("select recipient from ns_audience('999') order by recipient")).rows.map(r=>r.recipient);
+    assert.equal(await event('101','start',1,now-300),false);
+    assert.deepEqual(await audience(),['103']);
+    assert.equal(await event('101','start',2),true);
+    assert.equal(await event('101','start',2),false);
+    assert.equal(await event('101','start',3),true);
+    assert.deepEqual(await profile(),card);
+    assert.deepEqual(await audience(),['101','103']);
+    assert.equal(await event('101','block',4),true);
+    assert.equal(await event('101','start',3),false);
+    assert.deepEqual(await audience(),['103']);
+    assert.equal(await event('101','start',5),true);
+    assert.equal(await event('101','block',4),false);
+    // Opt-outs stay opted out, and legacy appointments may predate the CRM.
+    for (const id of ['102','103']) {
+      assert.equal(await event(id,'block',6),true);
+      assert.equal(await event(id,'start',7),true);
+      assert.equal(await event(id,'start',8),true);
+    }
+    assert.equal(await event('999','start',9),false);
+    assert.deepEqual(await audience(),['101','103']);
+    assert.equal((await db.query('select count(*) as n from ns_clients')).rows[0].n,3);
+    assert.equal((await db.query('select count(*) as n from ns_removed_contacts')).rows[0].n,0);
+    assert.deepEqual(await history(),sent);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(await profile(),card);
+    assert.equal((await db.query("select has_function_privilege('authenticated','ns_contact_event(text,text,text,bigint,bigint,text)','execute') as allowed")).rows[0].allowed,false);
+    assert.equal((await db.query("select ns_mail_preview('999','all','Future','Test','none',true)->>'count' as n")).rows[0].n,'2');
+    console.log('Broadcast queue, block, /start, opt-out and visit history tests passed');
   } finally { await db.close(); }
 })().catch(err => { console.error(err.message, err.where); process.exitCode = 1; });

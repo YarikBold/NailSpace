@@ -4,7 +4,7 @@ import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
 import { button, notice, local, prefs, push, result, setting } from './common.ts';
-import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, handleMembership, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
+import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, handleClientStart, handleMembership, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
   paymentSettings, remindTomorrow, reserveBooking, retryPaymentNotices, sendPaymentMessage, sendVisitReminder,
@@ -206,7 +206,7 @@ Deno.serve(async (req) => {
       } else if (!sameSecret(WEBHOOK_SECRET, req.headers.get('x-telegram-bot-api-secret-token'))) {
         return json({ error: 'Unauthorized' }, 401);
       } else if (update.my_chat_member) {
-        await handleMembership(update.my_chat_member);
+        await handleMembership(update.my_chat_member, update.update_id);
         return json({ success: true });
       }
 
@@ -440,7 +440,7 @@ Deno.serve(async (req) => {
         const start=update.message.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/i);
         const invite=start?.[1]?.match(/^ref_([0-9a-f-]{36})$/);
         if (start && !isMaster && update.message.chat.type === 'private') {
-          await supabase.from('ns_clients').upsert({id:chatId}, {onConflict:'id', ignoreDuplicates:true});
+          if (!await handleClientStart(update.message, update.update_id)) return json({success:true});
         }
         if (!isMaster && invite && update.message.chat.type==='private'){
           const valid=await result(supabase.rpc('ns_invite',{p_id:chatId,p_code:invite[1]}));

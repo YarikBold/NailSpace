@@ -127,8 +127,8 @@ export async function load(user: any, master: boolean, readOnly = false, splitHi
     if (a.ns_payment) a.ns_payment.index ??= bank(a.ns_payment);
   }
   for (const c of customers) {
-    if (master && !clients.has(c.id) && offers.some((o: any) => o.owner === c.id || o.guest === c.id)) {
-      clients.set(c.id, { id: c.id, name: 'Клиент Telegram · ' + c.id.slice(-4), phone: 'Telegram' });
+    if (master && !clients.has(c.id) && (c.restored_name || offers.some((o: any) => o.owner === c.id || o.guest === c.id))) {
+      clients.set(c.id, { id: c.id, name: c.restored_name || 'Клиент Telegram · ' + c.id.slice(-4), phone: 'Telegram' });
     }
     const rec = clients.get(c.id);
     if (rec) {

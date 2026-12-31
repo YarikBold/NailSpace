@@ -1,5 +1,11 @@
 // Offline only. Run with dummy Supabase and Telegram environment variables.
-import { BOT_TOKEN, handleMembership, MASTER_CHAT_ID, tg } from '../functions/telegram_webhook/telegram.ts';
+import {
+  BOT_TOKEN,
+  handleClientStart,
+  handleMembership,
+  MASTER_CHAT_ID,
+  tg,
+} from '../functions/telegram_webhook/telegram.ts';
 import { deliver } from '../functions/telegram_webhook/broadcast.ts';
 
 function expect(ok: boolean) {
@@ -12,11 +18,18 @@ Deno.test('Private blocks and exact send rejections archive a contact, never a m
   let reason = 'Forbidden: bot was blocked by the user';
   let code = 403;
   const event = {
+    date: 1798751000,
     chat: { type: 'private', id: 101 },
     new_chat_member: { status: 'kicked', user: { is_bot: true, id: BOT_TOKEN.split(':')[0] } },
   };
   globalThis.fetch = async (input, init) => {
     const url = String(input);
+    if (url.endsWith('/rpc/ns_contact_event')) {
+      const body = JSON.parse(String(init?.body));
+      expect(body.p_master === MASTER_CHAT_ID && body.p_event === 'block' && body.p_update === 42);
+      ids.push(body.p_chat);
+      return Response.json(true);
+    }
     if (url.endsWith('/rpc/ns_block_contact')) {
       const body = JSON.parse(String(init?.body));
       expect(body.p_master === MASTER_CHAT_ID);
@@ -27,15 +40,15 @@ Deno.test('Private blocks and exact send rejections archive a contact, never a m
     return Response.json({ ok: false, error_code: code, description: reason }, { status: code });
   };
   try {
-    await handleMembership({ ...event, chat: { type: 'group', id: 101 } });
-    await handleMembership({ ...event, chat: { type: 'private', id: MASTER_CHAT_ID } });
-    await handleMembership({ ...event, new_chat_member: { ...event.new_chat_member, status: 'member' } });
+    await handleMembership({ ...event, chat: { type: 'group', id: 101 } }, 42);
+    await handleMembership({ ...event, chat: { type: 'private', id: MASTER_CHAT_ID } }, 42);
+    await handleMembership({ ...event, new_chat_member: { ...event.new_chat_member, status: 'member' } }, 42);
     await handleMembership({
       ...event,
       new_chat_member: { ...event.new_chat_member, user: { id: 'other', is_bot: true } },
-    });
+    }, 42);
     expect(ids.length === 0);
-    await handleMembership(event);
+    await handleMembership(event, 42);
     expect(ids.join() === '101');
     for (const chat_id of [MASTER_CHAT_ID, -100, '@channel', 'site:123', '102']) {
       const res = await tg('sendMessage', { chat_id });
@@ -49,6 +62,43 @@ Deno.test('Private blocks and exact send rejections archive a contact, never a m
     reason = "Forbidden: bot can't initiate conversation with a user";
     await tg('sendMessage', { chat_id: 105 });
     expect(ids.join() === '101,102');
+  } finally {
+    globalThis.fetch = prior;
+  }
+});
+
+Deno.test('Only a private start from the client can restore that same Telegram ID', async () => {
+  const prior = globalThis.fetch;
+  const message = {
+    text: '/start',
+    date: 1798751100,
+    chat: { type: 'private', id: 101 },
+    from: { id: 101, is_bot: false, first_name: 'Анна' },
+  };
+  let calls = 0;
+  globalThis.fetch = async (input, init) => {
+    expect(String(input).endsWith('/rpc/ns_contact_event'));
+    const body = JSON.parse(String(init?.body));
+    expect(body.p_event === 'start' && body.p_chat === '101' && body.p_master === MASTER_CHAT_ID);
+    expect(body.p_name === 'Анна' && body.p_time === message.date && body.p_update === 43);
+    return Response.json(++calls === 1);
+  };
+  try {
+    for (
+      const change of [
+        { chat: { type: 'group', id: 101 } },
+        { from: { ...message.from, id: 102 } },
+        { forward_origin: {} },
+        { from: { ...message.from, is_bot: true } },
+        { date: 0 },
+        { chat: { type: 'private', id: MASTER_CHAT_ID }, from: { ...message.from, id: MASTER_CHAT_ID } },
+      ]
+    ) {
+      expect(!await handleClientStart({ ...message, ...change }, 43));
+    }
+    expect(calls === 0);
+    expect(await handleClientStart(message, 43));
+    expect(!await handleClientStart(message, 43));
   } finally {
     globalThis.fetch = prior;
   }

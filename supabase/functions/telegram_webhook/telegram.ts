@@ -34,13 +34,31 @@ async function removeBlocked(chat: string) {
   if (error) throw new Error('Failed to exclude blocked contact');
 }
 
-// Only called for authenticated Telegram updates. A private block concerns the bot itself.
-export async function handleMembership(event: any) {
+async function contactEvent(id: string, event: 'block' | 'start', date: number, updateId: number, name = '') {
+  if (!Number.isSafeInteger(date) || date <= 0 || !Number.isSafeInteger(updateId) || updateId < 0) return false;
+  const { data, error } = await supabase.rpc('ns_contact_event', {
+    p_chat: id, p_master: MASTER_CHAT_ID, p_event: event, p_time: date, p_update: updateId, p_name: name,
+  });
+  if (error) throw new Error('Failed to process client status');
+  return data === true;
+}
+
+// Only called for authenticated Telegram updates. Unblocking alone does not opt a client back in.
+export async function handleMembership(event: any, updateId: number) {
   const member = event?.new_chat_member;
   if (event?.chat?.type !== 'private' || member?.status !== 'kicked' ||
       member.user?.is_bot !== true || String(member.user.id) !== BOT_TOKEN.split(':')[0]) return;
   const id = clientChat(event.chat.id);
-  if (id) await removeBlocked(id);
+  if (id) await contactEvent(id, 'block', event.date, updateId);
+}
+
+export async function handleClientStart(message: any, updateId: number) {
+  const id = clientChat(message?.chat?.id);
+  const sender = message?.from;
+  if (!id || message.chat.type !== 'private' || sender?.is_bot !== false || String(sender.id) !== id ||
+      message.forward_origin || message.via_bot) return false;
+  const name = [sender.first_name, sender.last_name].filter(Boolean).join(' ').trim();
+  return await contactEvent(id, 'start', message.date, updateId, name);
 }
 
 async function tg(method: string, payload: unknown) {

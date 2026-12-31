@@ -10,6 +10,7 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
   };
   const sent: any[] = [];
   const answers: any[] = [];
+  let starts = 0;
   const env = {
     SUPABASE_URL: 'https://test.invalid',
     SUPABASE_SERVICE_ROLE_KEY: 'fake',
@@ -37,16 +38,19 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
         else sent.push(await req.json());
         return Response.json({ ok: true });
       }
-      if (url.hostname === 'test.invalid' && req.method === 'POST' && url.pathname.endsWith('/ns_clients')) {
-        check((await req.json()).id === '42', 'Unexpected /start registration');
-        return new Response(null, { status: 201 });
+      if (url.hostname === 'test.invalid' && req.method === 'POST' && url.pathname.endsWith('/rpc/ns_contact_event')) {
+        const event = await req.json();
+        check(event.p_chat === '42' && event.p_master === '777' && event.p_event === 'start'
+          && event.p_time === 1798751000 && event.p_update === 55, 'Unexpected /start registration');
+        ++starts;
+        return Response.json(true);
       }
       check(req.method === 'GET' && url.hostname === 'test.invalid', 'Unexpected database operation');
       return Response.json(url.pathname.endsWith('appointments') && url.searchParams.has('id') ? record : []);
     };
     await import('../functions/telegram_webhook/index.ts');
     async function run(id: number, command: string, screen: string, callback = false) {
-      const message = { chat: { id, type: 'private' }, message_id: 1, text: command };
+      const message = { chat: { id, type: 'private' }, from: { id, is_bot: false }, date: 1798751000, message_id: 1, text: command };
       const data = callback
         ? { callback_query: { id: 'q', message, from: { id }, data: command } }
         : { message };
@@ -55,7 +59,7 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
         new Request('https://test.invalid/', {
           method: 'POST',
           headers: { 'x-telegram-bot-api-secret-token': 'offline' },
-          body: JSON.stringify(data),
+          body: JSON.stringify({ ...data, update_id: 55 }),
         }),
       );
       check(response.ok && sent.length === 1, command);
@@ -84,6 +88,7 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
       'Master menu',
     );
     const customer = (await run(42, '/start', 'book')).reply_markup.inline_keyboard;
+    check(starts === 1, 'Expected exactly one private client start');
     check(
       customer[0][0].style === 'success' &&
         customer[1][0].style === 'primary' &&
