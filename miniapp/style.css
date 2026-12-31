@@ -4392,6 +4392,25 @@ body:has(#ns-splash:not(.leaving)) {
 #ns-app .mail-history small {
   white-space: nowrap;
 }
+#ns-app .mail-history strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#ns-app small.mail-timing {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--wash);
+  color: var(--ice);
+  white-space: normal;
+  line-height: 1.4;
+  font-weight: 700;
+}
+#ns-app .mail-editor .switch {
+  flex-direction: row;
+  border-top: 1px solid var(--wash);
+  padding-top: 8px;
+}
 #ns-app .mail-history .load {
   margin: 3px 0;
 }

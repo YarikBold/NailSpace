@@ -2738,9 +2738,18 @@
     confirmMail,
     stopMail,
     showLatest = false;
-  const blankMail = () => ({ audience: 'all', title: '', body: '', link: 'book' });
+  const blankMail = () => ({ audience: 'all', title: '', body: '', link: 'book', silent: false });
   let mail = blankMail();
   const recipients = (n) => n + ' ' + per(n, 'получатель', 'получателя', 'получателей');
+  function mailTiming({ held, audience, silent, stopped_at }) {
+    if (stopped_at) return '';
+    const expires = audience === 'tomorrow' && nowMinutes() >= 22 * 60;
+    const delay = !held ? '' : expires
+      ? 'После полуночи группа «Записаны на завтра» изменится. Будут пропущены из-за тихих часов · ' + held
+      : 'После 09:00 МСК · ' + recipients(held) + ' в режиме тихих часов';
+    const info = [silent && 'Без звука', delay].filter(Boolean).join(' · ');
+    return info ? '<small class="mail-timing">' + info + '</small>' : '';
+  }
   function statusCards() {
     if (!mailStats?.history.length) return '';
     return (
@@ -2750,7 +2759,8 @@
           const pending = item.waiting + item.sending;
           return `<article class="panel stack compact mail-history"><div class="between"><strong>${esc(item.title)}</strong><small>${localTime(item.sent_at).slice(11, 16)} · ${dateLabel(daysFrom(item.sent_at))}</small></div>
         <div class="load"><i style="width:${(100 * item.sent) / Math.max(1, item.total)}%"></i></div>
-        <div class="between"><strong>${item.sent} из ${item.total} отправлено</strong><small>${item.stopped_at ? 'Остановлена' : pending ? 'В очереди · ' + pending : 'Завершена'}</small></div>
+        <div class="between"><strong>${item.sent} из ${item.total} отправлено</strong><small>${item.stopped_at ? 'Остановлена' : pending && pending === item.held ? 'Тихие часы' : pending ? 'В очереди · ' + pending : 'Завершена'}</small></div>
+        ${mailTiming(item)}
         ${item.failed || item.skipped || item.unknown ? '<small>Ошибки · ' + item.failed + ' &nbsp; Пропущено · ' + item.skipped + ' &nbsp; Без ответа · ' + item.unknown + '</small>' : ''}
         ${item.waiting && !item.stopped_at ? compact('mailstop' + i, 'Остановить очередь', 'danger') : ''}</article>`;
         })
@@ -2773,10 +2783,11 @@
           body.scrollTop = body.scrollHeight;
         }
       }
-      if (stats.history.some((h) => h.sending || (h.waiting && !h.stopped_at)))
+      const active = stats.history.filter((h) => h.sending || (h.waiting && !h.stopped_at));
+      if (active.length)
         mailPoll = setTimeout(() => {
           if (s.page === 'broadcast' && !s.role && !document.hidden) mailUpdate();
-        }, 8000);
+        }, active.every((h) => !h.sending && h.held === h.waiting) ? 60000 : 8000);
     } catch {
       if (s.page === 'broadcast' && $('#ns-mailnum'))
         $('#ns-mailnum').textContent = 'Обновить число получателей';
@@ -2805,10 +2816,12 @@
        ${field('Заголовок', 'mailtitle', mail.title, 70)}
        <label><span class="between">Текст сообщения<small id="ns-mailcount">${mail.body.length} / 1500</small></span><textarea rows="4" id="ns-mailbody" placeholder="Напишите клиентам о свободных окошках или новостях студии" maxlength="1500">${esc(mail.body)}</textarea></label>
        <label>Кнопка в сообщении<select id="ns-maillink">${linksMail.map((l, i) => '<option value="' + l + '" ' + (mail.link === l ? 'selected' : '') + '>' + mailCta[i] + '</option>').join('')}</select></label>
+       <label class="switch">Отправить без звука<input type="checkbox" id="ns-mailsilent" ${mail.silent ? 'checked' : ''}></label>
+       <small>С 22:00 до 09:00 МСК обычные сообщения ждут утра. Без звука можно отправить сразу, если клиент сам не включил тихие часы.</small>
        </div>
        ${act('mailpreview', I('eye', 18) + ' Предпросмотр', 'primary wide')}
        ${act('mailtest', I('send', 16) + ' Отправить только себе', 'quiet wide')}
-       <small>Один клиент получит одно сообщение. Учитываем отписки и тихие часы по Москве.</small>
+       <small>Один клиент получит одно сообщение. Отписавшимся не отправляем.</small>
        <div id="ns-mailhistory" class="stack">${statusCards()}</div>`
     );
   }
@@ -2858,8 +2871,9 @@
           return;
         }
         if (key === 'mailtest') return api('mailTest', trimmed).then(() => note('Тест отправлен только вам'));
-        return api('mailPreview', trimmed).then(({ count, id }) => {
+        return api('mailPreview', trimmed).then(({ count, id, held }) => {
           confirmMail = id;
+          const label = held && held === count ? 'В очередь' : trimmed.silent ? 'Отправить без звука' : 'Отправить';
           const cta = mailCta[linksMail.indexOf(trimmed.link)];
           sheet(
             'Предпросмотр',
@@ -2867,7 +2881,8 @@
             <div class="mail-message"><strong>${esc(trimmed.title)}</strong><p>${esc(trimmed.body)}</p><i>NailSpace</i></div>
             ${trimmed.link === 'none' ? '' : '<div class="mail-link">' + cta + I('arrow-up-right', 16) + '</div>'}</div>
             <div class="between"><strong>${audiences[segmentsMail.indexOf(trimmed.audience)]}</strong><small>${recipients(count)}</small></div>
-            ${count ? '<small>Сообщения уйдут в личные чаты. Уже отправленные сообщения нельзя отозвать.</small>' + act('mailconfirm', I('send', 18) + ' Отправить · ' + count, 'primary wide') : '<small>В этой группе пока нет доступных получателей.</small>'}
+            ${mailTiming({ ...trimmed, held })}
+            ${count ? '<small>Сообщения уйдут в личные чаты. Уже отправленные сообщения нельзя отозвать.</small>' + act('mailconfirm', I('send', 18) + ' ' + label + ' · ' + count, 'primary wide') : '<small>В этой группе пока нет доступных получателей.</small>'}
             ${act('close', 'К редактированию', 'quiet')}`,
           );
         });
@@ -4634,6 +4649,10 @@
   });
   root.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.id === 'ns-mailsilent') {
+      mail.silent = el.checked;
+      return;
+    }
     if (el.id === 'ns-maillink') {
       mail.link = el.value;
       return;

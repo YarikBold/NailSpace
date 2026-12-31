@@ -28,6 +28,13 @@ Deno.test('Text is literal and the destination is a private chat', () => {
     ) === true,
   );
 });
+Deno.test('Silent delivery uses the frozen campaign option and normal delivery keeps its sound', async () => {
+  expect(!message(job, job.recipient).disable_notification);
+  const result = await attempt({ ...job, silent: true }, async (_, payload: any) => ({
+    ok: payload.disable_notification === true && payload.chat_id === job.recipient,
+  }));
+  expect(result.state === 'sent');
+});
 Deno.test('Only explicit Telegram throttling is retried and respects retry_after', async () => {
   const retry = async () => ({ ok: false, error_code: 429, parameters: { retry_after: 120 } });
   const now = Date.now();

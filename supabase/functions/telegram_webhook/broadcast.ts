@@ -2,7 +2,7 @@ import { emoji } from './emoji.ts';
 import { MASTER_CHAT_ID, supabase as db, tg } from './telegram.ts';
 import { button, check, isId, result } from './common.ts';
 
-type Content = { title: string; body: string; link: 'book' | 'mine' | 'none' };
+type Content = { title: string; body: string; link: 'book' | 'mine' | 'none'; silent?: boolean };
 type Job = Content & { broadcast: string; recipient: string; attempts: number };
 type Telegram = (method: string, payload: unknown) => Promise<any>;
 const html = (str: string) => str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -14,6 +14,7 @@ export function message(content: Content, chat: string) {
       : button('Мои записи', 'my_bookings');
   return {
     chat_id: chat,
+    ...(content.silent === true ? { disable_notification: true } : {}),
     parse_mode: 'HTML',
     text:
       '<b>' +
@@ -76,7 +77,7 @@ export async function broadcast(p: any) {
         ['book', 'mine', 'none'].includes(p.link) && ['all', 'upcoming', 'tomorrow'].includes(p.audience),
       );
       if (p.op === 'mailTest') {
-        const reply = await tg('sendMessage', message({ title, body, link: p.link }, master_id));
+        const reply = await tg('sendMessage', message({ title, body, link: p.link, silent: p.silent === true }, master_id));
         check(reply?.ok, 'Не удалось доставить пробное сообщение. Откройте чат и нажмите /start.');
         return { ok: true };
       }
@@ -87,6 +88,7 @@ export async function broadcast(p: any) {
           heading: title,
           msg: body,
           target: p.link,
+          silent_mode: p.silent === true,
         }),
       );
     }
