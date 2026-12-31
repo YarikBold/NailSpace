@@ -38,12 +38,12 @@ Deno.test('Journal and appointment messages open the appropriate Mini App screen
         else sent.push(await req.json());
         return Response.json({ ok: true });
       }
-      if (url.hostname === 'test.invalid' && req.method === 'POST' && url.pathname.endsWith('/rpc/ns_contact_event')) {
+      if (url.hostname === 'test.invalid' && req.method === 'POST' && url.pathname.endsWith('/rpc/ns_contact_change')) {
         const event = await req.json();
         check(event.p_chat === '42' && event.p_master === '777' && event.p_event === 'start'
           && event.p_time === 1798751000 && event.p_update === 55, 'Unexpected /start registration');
         ++starts;
-        return Response.json(true);
+        return Response.json({accepted:true,notify:false});
       }
       check(req.method === 'GET' && url.hostname === 'test.invalid', 'Unexpected database operation');
       return Response.json(url.pathname.endsWith('appointments') && url.searchParams.has('id') ? record : []);

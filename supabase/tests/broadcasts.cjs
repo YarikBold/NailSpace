@@ -6,11 +6,11 @@ const assert = require('node:assert/strict');
 (async () => {
   const db = new PGlite();
   try {
-    await db.exec(`create role anon; create role authenticated; create role service_role;
+    await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
       create table ns_clients(id text primary key,preferences jsonb,profile jsonb);
       create table slots(id uuid primary key,slot_time timestamptz);
-      create table appointments(slot_id uuid,chat_id text,status text);`);
-    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours', '20261231212600_blocked_bot_contacts', '20261231234400_restart_bot_contact']) {
+      create table appointments(slot_id uuid,chat_id text,status text,client_name text,contact text,created_at timestamptz default now());`);
+    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours', '20261231212600_blocked_bot_contacts', '20261231234400_restart_bot_contact', '20261231234800_master_contact_alerts']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrations', migration + '.sql'), 'utf8'));
     }
     await db.exec(fs.readFileSync(path.join(__dirname, 'broadcasts.sql'), 'utf8'));
@@ -92,6 +92,37 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await profile(),card);
     assert.equal((await db.query("select has_function_privilege('authenticated','ns_contact_event(text,text,text,bigint,bigint,text)','execute') as allowed")).rows[0].allowed,false);
     assert.equal((await db.query("select ns_mail_preview('999','all','Future','Test','none',true)->>'count' as n")).rows[0].n,'2');
-    console.log('Broadcast queue, block, /start, opt-out and visit history tests passed');
+    const change = async (id,kind,seq,name=null,username=null) => (await db.query(
+      "select ns_contact_change($1,'999',$2,$3,$4,$5,$6) as result",
+      [id,kind,now+1,seq,name,username])).rows[0].result;
+    const claim = async () => (await db.query('select * from ns_claim_contact_alert()')).rows;
+    await db.exec("insert into appointments(chat_id,client_name,contact) values ('111','Мария','@maria')");
+    await db.exec('set role service_role');
+    assert.equal((await change('999','block',10)).accepted,false);
+    assert.equal((await change('110','start',10,'Анна','anna')).notify,false);
+    assert.deepEqual(await claim(),[]);
+    assert.equal((await change('110','block',11,'Анна','anna')).notify,true);
+    assert.equal((await change('110','block',11,'Анна','anna')).accepted,false);
+    assert.equal((await change('110','blocked_send',null)).notify,false);
+    assert.equal((await change('110','start',12,'Анна','anna_new')).notify,true);
+    assert.equal((await change('110','start',13,'Анна','anna_new')).notify,false);
+    const [blocked] = await claim();
+    assert.equal(blocked.display_name,'Анна');
+    assert.equal(blocked.username,'@anna');
+    assert.equal(blocked.blocked,true);
+    assert.deepEqual(await claim(),[]);
+    await db.query('delete from ns_contact_alerts where id=$1',[blocked.id]);
+    const [back] = await claim();
+    assert.equal(back.blocked,false);
+    assert.equal(back.username,'@anna_new');
+    assert.equal((await change('111','blocked_send',null)).notify,true);
+    assert.equal((await change('111','block',14,'Мария','maria')).notify,false);
+    const [legacy] = await claim();
+    assert.equal(legacy.display_name,'Мария');
+    assert.equal(legacy.username,'@maria');
+    assert.deepEqual(await claim(),[]);
+    await db.exec('reset role');
+    assert.equal((await db.query("select has_function_privilege('anon','ns_claim_contact_alert()','execute') as allowed")).rows[0].allowed,false);
+    console.log('Broadcast, contact history and master notification tests passed');
   } finally { await db.close(); }
 })().catch(err => { console.error(err.message, err.where); process.exitCode = 1; });

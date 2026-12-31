@@ -1,4 +1,4 @@
-import { standardEmoji } from './emoji.ts';
+import { emoji, standardEmoji } from './emoji.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.119.2';
 
 // Все значения — из секретов (supabase secrets set ...)
@@ -29,18 +29,72 @@ function clientChat(id: unknown): string | null {
     ? chat : null;
 }
 
-async function removeBlocked(chat: string) {
-  const { error } = await supabase.rpc('ns_block_contact', { p_chat: chat, p_master: MASTER_CHAT_ID });
-  if (error) throw new Error('Failed to exclude blocked contact');
+type ContactAlert = {
+  id: number;
+  chat_id: string;
+  blocked: boolean;
+  display_name: string | null;
+  username: string | null;
+  happened_at: string;
+  attempts: number;
+};
+
+function alertMessage(alert: ContactAlert) {
+  const name = (alert.display_name || 'Имя не указано').replace(/[\r\n\t]+/g, ' ')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const nick = /^@[a-zA-Z0-9_]{1,32}$/.test(alert.username || '') ? alert.username : 'Ник не указан';
+  const stamp = new Date(Date.parse(alert.happened_at) + 10800000).toISOString();
+  const when = stamp.slice(8,10) + '.' + stamp.slice(5,7) + ' · ' + stamp.slice(11,16) + ' МСК';
+  const heading = alert.blocked
+    ? emoji('warning') + ' <b>Клиент заблокировал бота</b>'
+    : emoji('heart') + ' <b>Клиент вернулся</b>';
+  return {
+    chat_id: MASTER_CHAT_ID,
+    parse_mode: 'HTML',
+    link_preview_options: { is_disabled: true },
+    text: heading + '\n\n<blockquote><b>' + name + '</b>\n' + nick +
+      (nick === 'Ник не указан' ? ' · ID ' + alert.chat_id : '') +
+      '</blockquote>\n\n<i>' + when + '</i>',
+  };
 }
 
-async function contactEvent(id: string, event: 'block' | 'start', date: number, updateId: number, name = '') {
-  if (!Number.isSafeInteger(date) || date <= 0 || !Number.isSafeInteger(updateId) || updateId < 0) return false;
-  const { data, error } = await supabase.rpc('ns_contact_event', {
-    p_chat: id, p_master: MASTER_CHAT_ID, p_event: event, p_time: date, p_update: updateId, p_name: name,
+export async function deliverContactAlerts() {
+  if (!/^[1-9]\d+$/.test(MASTER_CHAT_ID)) return;
+  for (let i = 0; i < 10; i++) {
+    const { data, error } = await supabase.rpc('ns_claim_contact_alert');
+    if (error) throw new Error('Cannot claim contact alert');
+    const alert: ContactAlert | undefined = data?.[0];
+    if (!alert) return;
+    const reply = await tg('sendMessage', alertMessage(alert));
+    const table = supabase.from('ns_contact_alerts');
+    const retry = reply?.ok === false && reply.error_code === 429 && alert.attempts < 4;
+    const change = retry ? table.update({
+      ready_at: new Date(Date.now() + Math.max(5, Number(reply.parameters?.retry_after) || 60) * 1000).toISOString(),
+      claimed_at: null,
+    }) : table.delete();
+    const out = await change.eq('id', alert.id).eq('attempts', alert.attempts);
+    if (out.error) throw new Error('Cannot finish contact alert');
+    if (!reply?.ok) return; // Never replay an ambiguous delivery.
+  }
+}
+
+async function contactEvent(id: string, event: 'block' | 'start' | 'blocked_send',
+  date: number | null, updateId: number | null, user?: {first_name?: string; last_name?: string; username?: string}) {
+  if (event !== 'blocked_send' && (!Number.isSafeInteger(date) || Number(date) <= 0 ||
+      !Number.isSafeInteger(updateId) || Number(updateId) < 0)) return false;
+  const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim();
+  const { data, error } = await supabase.rpc('ns_contact_change', {
+    p_chat: id, p_master: MASTER_CHAT_ID, p_event: event, p_time: date, p_update: updateId,
+    p_name: name, p_username: user?.username || null,
   });
   if (error) throw new Error('Failed to process client status');
-  return data === true;
+  if (data?.notify) {
+    const delivery = deliverContactAlerts().catch(() => console.error('Master contact alert failed'));
+    const runtime = (globalThis as any).EdgeRuntime;
+    if (runtime?.waitUntil) runtime.waitUntil(delivery);
+    else await delivery;
+  }
+  return data?.accepted === true;
 }
 
 // Only called for authenticated Telegram updates. Unblocking alone does not opt a client back in.
@@ -49,7 +103,10 @@ export async function handleMembership(event: any, updateId: number) {
   if (event?.chat?.type !== 'private' || member?.status !== 'kicked' ||
       member.user?.is_bot !== true || String(member.user.id) !== BOT_TOKEN.split(':')[0]) return;
   const id = clientChat(event.chat.id);
-  if (id) await contactEvent(id, 'block', event.date, updateId);
+  if (id) {
+    const sender = String(event.from?.id) === id ? event.from : {};
+    await contactEvent(id, 'block', event.date, updateId, { ...sender, ...event.chat });
+  }
 }
 
 export async function handleClientStart(message: any, updateId: number) {
@@ -57,8 +114,7 @@ export async function handleClientStart(message: any, updateId: number) {
   const sender = message?.from;
   if (!id || message.chat.type !== 'private' || sender?.is_bot !== false || String(sender.id) !== id ||
       message.forward_origin || message.via_bot) return false;
-  const name = [sender.first_name, sender.last_name].filter(Boolean).join(' ').trim();
-  return await contactEvent(id, 'start', message.date, updateId, name);
+  return await contactEvent(id, 'start', message.date, updateId, sender);
 }
 
 async function tg(method: string, payload: unknown) {
@@ -73,7 +129,7 @@ async function tg(method: string, payload: unknown) {
       /^(?:Forbidden:\s*)?bot was blocked by the user$/i.test(String(response.description).trim())) {
     const id = clientChat((payload as {chat_id?: unknown})?.chat_id);
     // Keep the original Telegram outcome even if contact persistence fails.
-    if (id) await removeBlocked(id).catch(() => console.error('Failed to exclude blocked contact'));
+    if (id) await contactEvent(id, 'blocked_send', null, null).catch(() => console.error('Failed to exclude blocked contact'));
   }
   return response;
 }

@@ -4,7 +4,7 @@ import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
 import { button, notice, local, prefs, push, result, setting } from './common.ts';
-import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, handleClientStart, handleMembership, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
+import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, deliverContactAlerts, handleClientStart, handleMembership, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
   paymentSettings, remindTomorrow, reserveBooking, retryPaymentNotices, sendPaymentMessage, sendVisitReminder,
@@ -126,6 +126,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      await deliverContactAlerts().catch(() => console.error('Master contact alert worker failed'));
       await deliverFollowups().catch(() => console.error('Visit follow-up failed'));
       await deliver().catch(() => console.error('Broadcast worker failed'));
       return json({ success: true });
