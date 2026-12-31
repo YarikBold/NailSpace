@@ -4,7 +4,7 @@ import { deliver } from './broadcast.ts';
 import { channelJob, connect } from './channel.ts';
 import { studio } from './studio.ts';
 import { button, notice, local, prefs, push, result, setting } from './common.ts';
-import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
+import { BOT_TOKEN, MASTER_CHAT_ID, TG, corsHeaders, handleMembership, json, sameSecret, supabase, tg, validateMasterInitData } from './telegram.ts';
 import {
   approvePayment, bookingApi, cancelBooking, confirmAttendance, expireHolds, formatMoscow,
   paymentSettings, remindTomorrow, reserveBooking, retryPaymentNotices, sendPaymentMessage, sendVisitReminder,
@@ -205,6 +205,9 @@ Deno.serve(async (req) => {
         if (bookingResponse) return bookingResponse;
       } else if (!sameSecret(WEBHOOK_SECRET, req.headers.get('x-telegram-bot-api-secret-token'))) {
         return json({ error: 'Unauthorized' }, 401);
+      } else if (update.my_chat_member) {
+        await handleMembership(update.my_chat_member);
+        return json({ success: true });
       }
 
       // ---- Кабинет мастера: проверка Telegram Web App initData ----

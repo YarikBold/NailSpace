@@ -1,0 +1,90 @@
+// Offline only. Run with dummy Supabase and Telegram environment variables.
+import { BOT_TOKEN, handleMembership, MASTER_CHAT_ID, tg } from '../functions/telegram_webhook/telegram.ts';
+import { deliver } from '../functions/telegram_webhook/broadcast.ts';
+
+function expect(ok: boolean) {
+  if (!ok) throw new Error('Unexpected blocked contact result');
+}
+
+Deno.test('Private blocks and exact send rejections archive a contact, never a master or group', async () => {
+  const prior = globalThis.fetch;
+  const ids: string[] = [];
+  let reason = 'Forbidden: bot was blocked by the user';
+  let code = 403;
+  const event = {
+    chat: { type: 'private', id: 101 },
+    new_chat_member: { status: 'kicked', user: { is_bot: true, id: BOT_TOKEN.split(':')[0] } },
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/rpc/ns_block_contact')) {
+      const body = JSON.parse(String(init?.body));
+      expect(body.p_master === MASTER_CHAT_ID);
+      ids.push(body.p_chat);
+      return new Response(null, { status: 204 });
+    }
+    expect(url.endsWith('/sendMessage'));
+    return Response.json({ ok: false, error_code: code, description: reason }, { status: code });
+  };
+  try {
+    await handleMembership({ ...event, chat: { type: 'group', id: 101 } });
+    await handleMembership({ ...event, chat: { type: 'private', id: MASTER_CHAT_ID } });
+    await handleMembership({ ...event, new_chat_member: { ...event.new_chat_member, status: 'member' } });
+    await handleMembership({
+      ...event,
+      new_chat_member: { ...event.new_chat_member, user: { id: 'other', is_bot: true } },
+    });
+    expect(ids.length === 0);
+    await handleMembership(event);
+    expect(ids.join() === '101');
+    for (const chat_id of [MASTER_CHAT_ID, -100, '@channel', 'site:123', '102']) {
+      const res = await tg('sendMessage', { chat_id });
+      expect(res.error_code === 403);
+    }
+    code = 400;
+    await tg('sendMessage', { chat_id: 103 });
+    code = 403;
+    reason = 'Forbidden: user is deactivated';
+    await tg('sendMessage', { chat_id: 104 });
+    reason = "Forbidden: bot can't initiate conversation with a user";
+    await tg('sendMessage', { chat_id: 105 });
+    expect(ids.join() === '101,102');
+  } finally {
+    globalThis.fetch = prior;
+  }
+});
+
+Deno.test('A block after the batch was claimed stops that send only', async () => {
+  const prior = globalThis.fetch;
+  const sent: string[] = [];
+  const states: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/rpc/ns_mail_batch')) {
+      return Response.json(['101', '102'].map((recipient) => ({
+        recipient,
+        broadcast: 'draft',
+        attempts: 1,
+        title: 'Test',
+        body: 'Hello',
+        link: 'none',
+      })));
+    }
+    if (url.pathname.endsWith('/ns_removed_contacts')) {
+      return Response.json(url.searchParams.get('id') === 'eq.101' ? [{ id: '101' }] : []);
+    }
+    if (url.pathname.endsWith('/ns_deliveries')) {
+      states.push(JSON.parse(String(init?.body)).state);
+      return new Response(null, { status: 204 });
+    }
+    expect(url.pathname.endsWith('/sendMessage'));
+    sent.push(JSON.parse(String(init?.body)).chat_id);
+    return Response.json({ ok: true });
+  };
+  try {
+    await deliver();
+    expect(sent.join() === '102' && states.join() === 'skipped,sent');
+  } finally {
+    globalThis.fetch = prior;
+  }
+});

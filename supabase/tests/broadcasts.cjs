@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
       create table ns_clients(id text primary key,preferences jsonb,profile jsonb);
       create table slots(id uuid primary key,slot_time timestamptz);
       create table appointments(slot_id uuid,chat_id text,status text);`);
-    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours']) {
+    for (const migration of ['20261226143300_client_broadcasts', '20261226150742_remove_blocked_contacts', '20261231211500_broadcast_quiet_hours', '20261231212600_blocked_bot_contacts']) {
       await db.exec(fs.readFileSync(path.join(__dirname, '../migrations', migration + '.sql'), 'utf8'));
     }
     await db.exec(fs.readFileSync(path.join(__dirname, 'broadcasts.sql'), 'utf8'));
@@ -31,6 +31,25 @@ const assert = require('node:assert/strict');
     assert.equal(status.silent, true);
     assert.deepEqual((await db.query("select recipient,silent from ns_mail_batch('999')")).rows, [{recipient:'101', silent:true}]);
     assert.equal((await db.query("select * from ns_mail_batch('999')")).rows.length, 0);
-    console.log('Broadcast queue tests passed');
+    await db.exec(`update ns_deliveries set state='sent' where recipient='101';
+      alter table appointments add column price numeric;
+      insert into appointments(chat_id,status,price) values
+        ('101','completed',1250), ('101','confirmed',900), ('103','completed',1000);
+      select ns_mail_confirm((ns_mail_preview('999','all','Next','Test','none',true)->>'id')::uuid);`);
+    const snapshot = async () => (await db.query('select * from appointments order by chat_id,status')).rows;
+    const before = await snapshot();
+    await db.exec(`set role service_role;
+      select ns_block_contact('101','999'), ns_block_contact('999','999');
+      select ns_block_contact('101','999'), ns_block_contact('-10','999');
+      reset role;`);
+    assert.deepEqual((await db.query("select id from ns_removed_contacts")).rows,[{id:'101'}]);
+    assert.deepEqual((await db.query("select recipient from ns_audience('999')")).rows,[{recipient:'103'}]);
+    assert.deepEqual((await db.query("select state from ns_deliveries where recipient='101' order by state")).rows,
+      [{state:'sent'},{state:'skipped'}]);
+    assert.deepEqual((await db.query("select recipient from ns_mail_batch('999')")).rows,[{recipient:'103'}]);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await db.query("select sum(price) as total from appointments where status='completed'")).rows[0].total,'2250');
+    assert.equal((await db.query("select has_function_privilege('anon','ns_block_contact(text,text)','execute') as allowed")).rows[0].allowed,false);
+    console.log('Broadcast queue and blocked contact tests passed');
   } finally { await db.close(); }
 })().catch(err => { console.error(err.message, err.where); process.exitCode = 1; });

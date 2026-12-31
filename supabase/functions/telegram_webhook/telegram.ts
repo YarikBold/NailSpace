@@ -22,13 +22,40 @@ function json(obj: unknown, status = 200) {
   });
 }
 
+function clientChat(id: unknown): string | null {
+  if (typeof id !== 'string' && !Number.isSafeInteger(id)) return null;
+  const chat = String(id);
+  return /^[1-9]\d{0,18}$/.test(chat) && /^[1-9]\d+$/.test(MASTER_CHAT_ID) && chat !== MASTER_CHAT_ID
+    ? chat : null;
+}
+
+async function removeBlocked(chat: string) {
+  const { error } = await supabase.rpc('ns_block_contact', { p_chat: chat, p_master: MASTER_CHAT_ID });
+  if (error) throw new Error('Failed to exclude blocked contact');
+}
+
+// Only called for authenticated Telegram updates. A private block concerns the bot itself.
+export async function handleMembership(event: any) {
+  const member = event?.new_chat_member;
+  if (event?.chat?.type !== 'private' || member?.status !== 'kicked' ||
+      member.user?.is_bot !== true || String(member.user.id) !== BOT_TOKEN.split(':')[0]) return;
+  const id = clientChat(event.chat.id);
+  if (id) await removeBlocked(id);
+}
+
 async function tg(method: string, payload: unknown) {
-  const response = await request(method, JSON.stringify(payload));
+  let response = await request(method, JSON.stringify(payload));
   // Retry only an explicit format rejection, never a timeout, flood limit or uncertain delivery.
   if (response?.ok === false && response.error_code === 400 &&
     /emoji|entit(?:y|ies)|button|premium|document_invalid/i.test(response.description || '')) {
     const fallback = standardEmoji(payload);
-    if (fallback) return await request(method, fallback);
+    if (fallback) response = await request(method, fallback);
+  }
+  if (method.startsWith('send') && response?.ok === false && response.error_code === 403 &&
+      /^(?:Forbidden:\s*)?bot was blocked by the user$/i.test(String(response.description).trim())) {
+    const id = clientChat((payload as {chat_id?: unknown})?.chat_id);
+    // Keep the original Telegram outcome even if contact persistence fails.
+    if (id) await removeBlocked(id).catch(() => console.error('Failed to exclude blocked contact'));
   }
   return response;
 }

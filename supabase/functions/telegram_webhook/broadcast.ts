@@ -45,7 +45,11 @@ export async function deliver() {
   const jobs: Job[] = await result(db.rpc('ns_mail_batch', { master_id: MASTER_CHAT_ID }));
   // Keep the worker independent of the lifetime of the Mini App.
   for (const job of jobs) {
-    const outcome = await attempt(job, tg);
+    // A block can arrive after this batch was claimed, including during another send.
+    const removed = await result(
+      db.from('ns_removed_contacts').select('id').eq('id', job.recipient).maybeSingle(),
+    );
+    const outcome = removed ? { state: 'skipped' } : await attempt(job, tg);
     await result(
       db
         .from('ns_deliveries')
